@@ -1,0 +1,3162 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <!-- Nothing on this page loads from the network, and nothing typed into it is ever sent anywhere. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <title>Velexis on a toy Google Cloud VM: the minimal guide</title>
+    <style>
+      :root {
+        --bg: #f7f7f5;
+        --panel: #ffffff;
+        --fg: #1c1e22;
+        --muted: #5a606a;
+        --line: #d9dce1;
+        --code-bg: #f1f2f4;
+        --code-fg: #1c1e22;
+        --accent: #1d5bb8;
+        --accent-fg: #ffffff;
+        --accent-soft: #e8f0fc;
+        --ok-bg: #e7f4eb;
+        --ok-line: #2c7a4b;
+        --warn-bg: #fff5dc;
+        --warn-line: #8a5a0e;
+        --bad-bg: #fdeaea;
+        --bad-line: #b83232;
+        --mark: #fff1a8;
+        --secret: #5b3a9c;
+        --secret-bg: #efe8fb;
+        --locked: #8a8f98;
+        --locked-bg: #eceef1;
+        --bar-h: 64px;
+        --radius: 8px;
+        --mono:
+          ui-monospace, "SFMono-Regular", "Cascadia Mono", Menlo, Consolas, "Liberation Mono", monospace;
+        --sans:
+          system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans",
+          "Liberation Sans", sans-serif;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #15171b;
+          --panel: #1d2026;
+          --fg: #e6e8eb;
+          --muted: #a3a9b3;
+          --line: #353a43;
+          --code-bg: #111317;
+          --code-fg: #e6e8eb;
+          --accent: #7aaaf5;
+          --accent-fg: #0f1a2c;
+          --accent-soft: #1b2a42;
+          --ok-bg: #16291e;
+          --ok-line: #5cc488;
+          --warn-bg: #2d2412;
+          --warn-line: #e0a84a;
+          --bad-bg: #321a1a;
+          --bad-line: #f07b7b;
+          --mark: #5b4f12;
+          --secret: #c4a8f5;
+          --secret-bg: #2a2140;
+          --locked: #7d838d;
+          --locked-bg: #23262c;
+        }
+      }
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      html {
+        -webkit-text-size-adjust: 100%;
+        text-size-adjust: 100%;
+        scroll-padding-top: calc(var(--bar-offset, var(--bar-h)) + 24px);
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--fg);
+        font: 16px/1.6 var(--sans);
+        overflow-wrap: break-word;
+      }
+      a {
+        color: var(--accent);
+      }
+      a:focus-visible,
+      button:focus-visible,
+      input:focus-visible,
+      select:focus-visible,
+      textarea:focus-visible,
+      summary:focus-visible {
+        outline: 3px solid var(--accent);
+        outline-offset: 2px;
+      }
+      .visually-hidden {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+        white-space: nowrap;
+        border: 0;
+      }
+      .skip {
+        position: absolute;
+        left: 12px;
+        top: -60px;
+        z-index: 30;
+        background: var(--accent);
+        color: var(--accent-fg);
+        padding: 8px 14px;
+        border-radius: 6px;
+        font-weight: 600;
+      }
+      .skip:focus {
+        top: 12px;
+      }
+
+      /* ---- Header, mode bar, layout (the demo page's grid) ---- */
+      header.top {
+        border-bottom: 1px solid var(--line);
+        background: var(--panel);
+      }
+      header.top .inner,
+      .layout {
+        max-width: 1220px;
+        margin: 0 auto;
+        padding: 0 16px;
+      }
+      header.top .inner {
+        padding-top: 28px;
+        padding-bottom: 22px;
+      }
+      h1 {
+        font-size: 2rem;
+        line-height: 1.2;
+        margin: 0 0 8px;
+      }
+      h2 {
+        font-size: 1.5rem;
+        line-height: 1.25;
+        margin: 48px 0 12px;
+        padding-top: 8px;
+        border-top: 1px solid var(--line);
+      }
+      h3 {
+        font-size: 1.15rem;
+        margin: 28px 0 8px;
+      }
+      h4 {
+        font-size: 1rem;
+        margin: 20px 0 6px;
+      }
+      p,
+      ul,
+      ol {
+        margin: 8px 0;
+      }
+      li + li {
+        margin-top: 4px;
+      }
+      .lead {
+        font-size: 1.08rem;
+        color: var(--muted);
+        margin: 0;
+        max-width: 60rem;
+      }
+      .meta {
+        font-size: 0.9rem;
+        color: var(--muted);
+        margin-top: 10px;
+      }
+      .layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 24px;
+      }
+      main {
+        min-width: 0;
+        padding-bottom: 80px;
+        max-width: 880px;
+      }
+      nav.toc {
+        min-width: 0;
+        margin-top: 20px;
+        font-size: 0.93rem;
+      }
+      nav.toc details {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        padding: 8px 14px;
+      }
+      nav.toc summary {
+        cursor: pointer;
+        font-weight: 600;
+        padding: 4px 0;
+      }
+      nav.toc ol {
+        list-style: none;
+        padding: 0;
+        margin: 6px 0 4px;
+      }
+      nav.toc li {
+        margin: 0;
+      }
+      nav.toc a {
+        display: flex;
+        gap: 6px;
+        align-items: baseline;
+        padding: 3px 6px;
+        border-radius: 5px;
+        text-decoration: none;
+        color: var(--fg);
+      }
+      nav.toc a:hover {
+        background: var(--accent-soft);
+      }
+      nav.toc a.current {
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-weight: 600;
+      }
+      nav.toc .toc-title {
+        flex: 1 1 auto;
+      }
+      @media (min-width: 1100px) {
+        .layout {
+          grid-template-columns: 270px minmax(0, 1fr);
+          gap: 40px;
+        }
+        nav.toc {
+          position: sticky;
+          top: calc(var(--bar-h) + 16px);
+          align-self: start;
+          max-height: calc(100vh - var(--bar-h) - 32px);
+          overflow-y: auto;
+        }
+      }
+
+      /* ---- Code and the command boxes (the demo page's copy bars) ---- */
+      code {
+        font-family: var(--mono);
+        font-size: 0.9em;
+        background: var(--code-bg);
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        padding: 0 4px;
+        overflow-wrap: anywhere;
+      }
+      .cmd {
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        background: var(--code-bg);
+        margin: 10px 0;
+        min-width: 0;
+        break-inside: avoid;
+      }
+      .cmd-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px 8px;
+        padding: 4px 6px 4px 12px;
+        border-bottom: 1px solid var(--line);
+        font-size: 0.8rem;
+        color: var(--muted);
+      }
+      .cmd-actions {
+        display: inline-flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-left: auto;
+      }
+      .cmd .lock-msg {
+        flex: 1 1 260px;
+        color: var(--bad-line);
+        font-weight: 600;
+      }
+      .cmd.locked {
+        border-color: var(--locked);
+      }
+      .cmd.locked pre {
+        background: var(--locked-bg);
+      }
+      .cmd .clip-note,
+      .clip-note {
+        margin: 0;
+        padding: 6px 12px;
+        font-size: 0.82rem;
+        color: var(--secret);
+        border-top: 1px solid var(--line);
+      }
+      span.clip-note {
+        border: 0;
+        padding: 0 6px;
+      }
+      .cmd pre {
+        margin: 0;
+        padding: 12px 14px;
+        overflow-x: auto;
+        font: 13.5px/1.5 var(--mono);
+        color: var(--code-fg);
+        white-space: pre;
+        -webkit-overflow-scrolling: touch;
+      }
+      .cmd pre code {
+        background: none;
+        border: 0;
+        padding: 0;
+        font-size: inherit;
+        overflow-wrap: normal;
+      }
+      .cmd.tall pre {
+        max-height: 420px;
+        overflow-y: auto;
+      }
+      .cmd textarea.fallback {
+        display: block;
+        width: calc(100% - 24px);
+        margin: 0 12px 12px;
+        font: 13px/1.4 var(--mono);
+      }
+      .cmd button.unfold {
+        font: 0.8rem var(--sans);
+        min-height: 26px;
+        padding: 1px 10px;
+        border-style: dashed;
+      }
+      .where-tag {
+        display: inline-block;
+        font-size: 0.75rem;
+        font-weight: 700;
+        border-radius: 4px;
+        padding: 0 7px;
+        margin-right: 4px;
+        border: 1px solid var(--line);
+        background: var(--code-bg);
+        color: var(--muted);
+        vertical-align: 1px;
+      }
+      .where-tag[data-where="vm"] {
+        border-color: var(--ok-line);
+        color: var(--ok-line);
+      }
+      .where-tag[data-where="web"] {
+        border-color: var(--warn-line);
+        color: var(--warn-line);
+      }
+
+      /* ---- Fills, secrets, masks ---- */
+      .fill {
+        background: var(--mark);
+        border-radius: 3px;
+      }
+      .fill.missing {
+        background: var(--locked-bg);
+        color: var(--bad-line);
+        outline: 1px dashed var(--bad-line);
+        outline-offset: -1px;
+        font-style: italic;
+      }
+      .secret-mask,
+      .secret-value {
+        color: var(--secret);
+        background: var(--secret-bg);
+        border-radius: 3px;
+      }
+      .secret-mask {
+        letter-spacing: 0.05em;
+      }
+
+      /* ---- Buttons ---- */
+      button,
+      .button {
+        font: inherit;
+        font-size: 0.9rem;
+        cursor: pointer;
+        border-radius: 6px;
+        border: 1px solid var(--line);
+        background: var(--panel);
+        color: var(--fg);
+        padding: 4px 12px;
+        min-height: 32px;
+      }
+      button:hover {
+        border-color: var(--accent);
+      }
+      button.primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: var(--accent-fg);
+        font-weight: 600;
+        padding: 8px 16px;
+        min-height: 40px;
+      }
+      button:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+      }
+      button.copy:disabled {
+        background: var(--locked-bg);
+        color: var(--locked);
+      }
+      button.danger {
+        border-color: var(--bad-line);
+        color: var(--bad-line);
+      }
+
+      /* ---- Callouts, expected output, source notes ---- */
+      .callout,
+      .see {
+        border-left: 4px solid var(--line);
+        background: var(--panel);
+        border-radius: 0 var(--radius) var(--radius) 0;
+        padding: 8px 14px;
+        margin: 10px 0;
+      }
+      .callout.note {
+        border-left-color: var(--accent);
+        background: var(--accent-soft);
+      }
+      .callout.warning {
+        border-left-color: var(--warn-line);
+        background: var(--warn-bg);
+      }
+      .callout.danger {
+        border-left-color: var(--bad-line);
+        background: var(--bad-bg);
+      }
+      .see {
+        border-left-color: var(--ok-line);
+        background: var(--ok-bg);
+      }
+      .callout > :first-child,
+      .see > :first-child {
+        margin-top: 0;
+      }
+      .callout > :last-child,
+      .see > :last-child {
+        margin-bottom: 0;
+      }
+      .opening {
+        font-size: 1.02rem;
+        color: var(--muted);
+      }
+      p.paste-rule {
+        font-size: 0.86rem;
+        color: var(--muted);
+        margin: 10px 0 -4px;
+      }
+      .src,
+      .src-ext {
+        display: inline-block;
+        font: 0.74rem/1.5 var(--mono);
+        color: var(--muted);
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        padding: 0 8px;
+        margin: 0 2px;
+        background: var(--panel);
+        vertical-align: 1px;
+        overflow-wrap: anywhere;
+      }
+      .src-ext {
+        font-family: var(--sans);
+        border-style: dotted;
+      }
+
+      /* ---- Tables ---- */
+      .table-wrap {
+        overflow-x: auto;
+        margin: 10px 0;
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        background: var(--panel);
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 0.93rem;
+      }
+      th,
+      td {
+        text-align: left;
+        vertical-align: top;
+        padding: 8px 10px;
+        border-bottom: 1px solid var(--line);
+      }
+      tr:last-child td {
+        border-bottom: 0;
+      }
+      th {
+        background: var(--code-bg);
+        font-weight: 600;
+      }
+      td .cmd pre {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+
+      /* ---- Fields ---- */
+      form.inputs {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        padding: 4px 16px 16px;
+        margin: 14px 0;
+      }
+      fieldset {
+        border: 0;
+        padding: 0;
+        margin: 18px 0 0;
+        min-width: 0;
+      }
+      legend,
+      .field > label {
+        font-weight: 600;
+        padding: 0;
+      }
+      .field {
+        margin: 16px 0 0;
+      }
+      .field.check {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
+        column-gap: 10px;
+        align-items: start;
+      }
+      .field.check input {
+        margin-top: 6px;
+        width: 18px;
+        height: 18px;
+      }
+      .field.check > :not(input):not(label) {
+        grid-column: 2;
+      }
+      .hint {
+        font-size: 0.9rem;
+        color: var(--muted);
+        margin: 2px 0 6px;
+      }
+      input[type="text"],
+      input[type="password"],
+      input[type="number"],
+      select,
+      textarea {
+        width: 100%;
+        font: 15px/1.4 var(--mono);
+        padding: 8px 10px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: var(--bg);
+        color: var(--fg);
+      }
+      select {
+        font-family: var(--sans);
+      }
+      .secret-input {
+        display: flex;
+        gap: 6px;
+      }
+      .secret-input input {
+        flex: 1 1 auto;
+        min-width: 0;
+      }
+      .field.secret > label::after {
+        content: " (secret: never saved)";
+        font-weight: normal;
+        font-size: 0.85rem;
+        color: var(--secret);
+      }
+      input[aria-invalid="true"],
+      select[aria-invalid="true"],
+      textarea[aria-invalid="true"] {
+        border-color: var(--bad-line);
+        box-shadow: 0 0 0 1px var(--bad-line);
+      }
+      p.error {
+        color: var(--bad-line);
+        font-size: 0.9rem;
+        margin: 4px 0 0;
+      }
+      p.warn {
+        color: var(--warn-line);
+        font-size: 0.9rem;
+        margin: 4px 0 0;
+      }
+      p.error:empty,
+      p.warn:empty {
+        display: none;
+      }
+      details.advanced {
+        margin: 18px 0 0;
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        padding: 6px 12px 10px;
+      }
+      details.advanced > summary {
+        cursor: pointer;
+        font-weight: 600;
+      }
+
+      /* ---- Print: the current mode only, masks stay masks, no buttons ---- */
+      @media print {
+        nav.toc,
+        .skip,
+        button,
+        input[type="file"],
+        .cmd textarea.fallback,
+        .clip-note {
+          display: none !important;
+        }
+        .layout {
+          display: block;
+        }
+        main {
+          max-width: none;
+        }
+        .cmd,
+        .callout,
+        .see,
+        .table-wrap,
+        fieldset {
+          break-inside: avoid;
+        }
+        .cmd pre,
+        .cmd pre code {
+          white-space: pre-wrap;
+          overflow-wrap: anywhere;
+        }
+        .field.secret input {
+          color: transparent !important;
+        }
+        .cmd .setter-body[hidden] {
+          display: inline !important;
+        }
+        .cmd .setter-gap {
+          display: none !important;
+        }
+        span.src-ext[data-url]::after {
+          content: " " attr(data-url);
+        }
+        a[href^="https://"]::after {
+          content: " (" attr(href) ")";
+          font-size: 0.85em;
+          color: var(--muted);
+          overflow-wrap: anywhere;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to the guide</a>
+    <header class="top">
+      <div class="inner">
+        <h1>Velexis on a toy Google Cloud VM</h1>
+        <p class="lead">
+          The shortest way to see Velexis running on the Google Cloud VM you already created, in test mode.
+          You run the repository's own scripts in the VM's SSH window by pasting this page's boxes. Fill in
+          your values first: the boxes fill themselves.
+        </p>
+        <p class="meta">
+          This page works offline. It loads nothing from the internet, sends nothing you type anywhere, and
+          keeps nothing after you close it.
+        </p>
+      </div>
+    </header>
+    <span class="visually-hidden" id="status-line" role="status" aria-live="polite"></span>
+    <div class="layout">
+      <nav class="toc" aria-label="Contents">
+        <details open>
+          <summary>Contents</summary>
+          <ol>
+            <li>
+              <a href="#s-scope"><span class="toc-title">What this page does</span></a>
+            </li>
+            <li>
+              <a href="#s-start"><span class="toc-title">Before you start</span></a>
+            </li>
+            <li>
+              <a href="#s-values"><span class="toc-title">Your values</span></a>
+            </li>
+            <li>
+              <a href="#s-vm"><span class="toc-title">Set up the VM</span></a>
+            </li>
+            <li>
+              <a href="#s-apps"><span class="toc-title">The first admin and Amadeus</span></a>
+            </li>
+            <li>
+              <a href="#s-ota"><span class="toc-title">Try a sample OTA</span></a>
+            </li>
+            <li>
+              <a href="#s-ip"><span class="toc-title">When the VM's IP changes</span></a>
+            </li>
+            <li>
+              <a href="#s-trouble"><span class="toc-title">If something fails</span></a>
+            </li>
+          </ol>
+        </details>
+      </nav>
+      <main id="main">
+        <section id="s-scope">
+          <h2>What this page does</h2>
+          <p data-claim="scope">
+            <strong>A toy VM, not production.</strong> This page sets up the Google Cloud VM you already
+            created, so that you can try Velexis: create sample OTAs, search flights in Amadeus's test
+            environment and pay with Stripe's test cards. It is not Velexis's production VM, which follows the
+            full guide in the same folder
+            <span class="src" data-src="deploy/gcp-deployment/index.html">index.html</span>. The apps run with
+            <code>APP_ENV=production</code>, the scripts' only runtime mode. Each sample OTA starts in test
+            mode: its storefront shows a <strong>Test mode</strong> banner and takes only Stripe's test cards
+            <span class="src" data-src="platform/docs/flows/signup-and-create-ota.md"
+              >platform/docs/flows/signup-and-create-ota.md</span
+            >. The airline-card payment stays off, as the template sets it
+            <span class="src" data-src="deploy/env/ota-backend.env.example"
+              >ota-backend.env.example, AIRLINE_CARD_ENABLED</span
+            >. Mail never leaves this VM: Mailpit catches every e-mail. That is for this toy VM only. The
+            production VM never runs Mailpit (ADR-0025 item 7)
+            <span class="src" data-src="docs/mvp/adr/0025-roadmap-scheduling-and-tracking.md"
+              >docs/mvp/adr/0025-roadmap-scheduling-and-tracking.md</span
+            >.
+          </p>
+          <p data-claim="pkfare">
+            <strong>PKFare is not available on this VM yet.</strong> Velexis's PKFare sandbox account can be
+            stored only once the tasks PBE-083, PBE-084 and PAD-018 are built, and PBE-083 waits for PKFare's
+            answer on the sandbox wallet. A PKFare section is added to this page then.
+          </p>
+          <p data-claim="left-out">
+            Left out on purpose, because none of it is needed to try the apps: a static IP address, the
+            hardening of the system and of SSH (with its second factor), the outbound allow-list, backups,
+            alert e-mails, monitoring and log shipping, the GitHub Deploy workflow and release tags, a
+            rehearsal VM, and live mode.
+          </p>
+          <p>
+            Each step has a tag. <span class="where-tag" data-where="web">Web</span> means a web page: the
+            Google Cloud console, your registrar, Stripe, or Velexis's own pages.
+            <span class="where-tag" data-where="vm">VM</span> means the VM's SSH window. Press
+            <strong>Copy</strong> on a box, paste it into the SSH window and press Enter. A Copy button stays
+            locked until the values its box needs are right. Each step says what you should see, and why it is
+            there, with the repository files it rests on.
+          </p>
+        </section>
+        <section id="s-start">
+          <h2>Before you start</h2>
+          <ol>
+            <li>
+              <strong>The VM:</strong> Ubuntu 24.04 LTS on x86_64, with about 8 GB of memory and 30 GB of disk
+              (<a href="#step-machine">step 2</a> checks it).
+            </li>
+            <li>
+              <strong>Your domain at its registrar</strong>, with access to its DNS page.
+              <a href="#step-dns">step 5</a> adds three records.
+            </li>
+            <li>
+              <strong>Stripe in test mode.</strong> In the
+              <a
+                class="src-ext"
+                href="https://dashboard.stripe.com/"
+                target="_blank"
+                rel="noopener noreferrer"
+                >Stripe Dashboard</a
+              >, with test mode on, open <strong>Developers</strong>, then <strong>API keys</strong>, and take
+              the secret key <code>sk_test_…</code> and the publishable key <code>pk_test_…</code>
+              <a class="src-ext" href="https://docs.stripe.com/keys" target="_blank" rel="noopener noreferrer"
+                >Stripe docs: API keys</a
+              >. Then, under <strong>Developers</strong>, open <strong>Webhooks</strong> and add an endpoint
+              with the URL
+              <code><span class="fill" data-fill="WEBHOOK_URL" data-q="raw">&lt;webhook URL&gt;</span></code>
+              (it shows here once you type your domain under <a href="#s-values">Your values</a>) and these
+              seven events: <code>payment_intent.amount_capturable_updated</code>,
+              <code>payment_intent.succeeded</code>, <code>payment_intent.payment_failed</code>,
+              <code>payment_intent.canceled</code>, <code>charge.refunded</code>,
+              <code>charge.refund.updated</code>, <code>charge.dispute.created</code>. Copy its signing secret
+              <code>whsec_…</code>
+              <a
+                class="src-ext"
+                href="https://docs.stripe.com/webhooks"
+                target="_blank"
+                rel="noopener noreferrer"
+                >Stripe docs: webhooks</a
+              >. The labels can differ a little: the linked docs show the current ones. You can add the
+              endpoint before the VM answers. <br />Without both keys, the checkout says
+              <strong>Payments are not available yet</strong>. Without the webhook, a booking still works, but
+              refunds, declines, cancellations and disputes never reach Velexis
+              <span
+                class="src"
+                data-src="ota/backend/src/payments/webhooks/stripe-velexis-webhook.controller.ts"
+                >ota/backend/src/payments/webhooks/stripe-velexis-webhook.controller.ts</span
+              >
+              <span class="src" data-src="ota/docs/adr/0010-stripe-gateway-and-payment-webhooks.md"
+                >ota/docs/adr/0010-stripe-gateway-and-payment-webhooks.md</span
+              >.
+            </li>
+            <li>
+              <strong>Amadeus Enterprise test access:</strong> a client id and a client secret for
+              <code>https://test.travel.api.amadeus.com</code>, and at least one test office id (9 letters or
+              digits) for each sample OTA. With <code>APP_ENV=production</code> the platform takes only that
+              host, so self-service keys for other Amadeus hosts do not work
+              <span class="src" data-src="platform/backend/src/config.ts"
+                >platform/backend/src/config.ts, the Amadeus hosts</span
+              >. Without an office id nothing of Amadeus works: the OTA's storefront says
+              <strong>Flight search is not available yet</strong>
+              <span class="src" data-src="ota/backend/src/supply/adapters/amadeus/connection-resolver.ts"
+                >ota/backend/src/supply/adapters/amadeus/connection-resolver.ts</span
+              >
+              <span class="src" data-src="ota/frontend/src/lib/i18n.js">ota/frontend/src/lib/i18n.js</span>.
+            </li>
+            <li>
+              <strong>An authenticator app (TOTP) on your phone.</strong> The first platform admin must turn
+              on two-factor authentication, and saving the Amadeus account asks for a code
+              <span class="src" data-src="platform/backend/src/admin/admin-cli.commands.ts"
+                >platform/backend/src/admin/admin-cli.commands.ts</span
+              >
+              <span class="src" data-src="platform/admin/src/lib/strings.ts"
+                >platform/admin/src/lib/strings.ts, AMADEUS_ACCOUNT_FORM_STRINGS</span
+              >.
+            </li>
+          </ol>
+          <p data-claim="pkfare-start">
+            <strong>PKFare is not available on this VM yet.</strong> Velexis's PKFare sandbox account can be
+            stored only once the tasks PBE-083, PBE-084 and PAD-018 are built, and PBE-083 waits for PKFare's
+            answer on the sandbox wallet. A PKFare section is added to this page then.
+          </p>
+        </section>
+        <section id="s-values">
+          <h2>Your values</h2>
+          <p>
+            Type them here. The page checks each one with the same rule as the code, and the boxes below fill
+            themselves. Secrets are never saved and never sent: close the page when you are done, and they are
+            gone.
+          </p>
+          <form class="inputs" novalidate autocomplete="off">
+            <fieldset>
+              <legend>The code, the domain and the VM</legend>
+              <div class="field" data-field="REPO_URL">
+                <label for="in-REPO_URL">Repository address</label>
+                <p class="hint" id="hint-REPO_URL">
+                  The https address of the Velexis repository on GitHub:
+                  <code>https://github.com/&lt;owner&gt;/&lt;repository&gt;</code>.
+                  <a href="#step-code">step 7</a> clones it.
+                </p>
+                <input
+                  type="text"
+                  id="in-REPO_URL"
+                  autocomplete="off"
+                  spellcheck="false"
+                  autocapitalize="off"
+                  aria-describedby="hint-REPO_URL err-REPO_URL warn-REPO_URL"
+                  aria-required="true"
+                  maxlength="160"
+                />
+                <p class="error" id="err-REPO_URL"></p>
+                <p class="warn" id="warn-REPO_URL"></p>
+              </div>
+              <div class="field" data-field="DOMAIN">
+                <label for="in-DOMAIN">Your domain</label>
+                <p class="hint" id="hint-DOMAIN">
+                  The domain you registered, with no <code>www.</code> in front. The page uses
+                  <code>platform.&lt;domain&gt;</code> for the platform and
+                  <code>ota.&lt;domain&gt;</code> for the storefronts.
+                </p>
+                <input
+                  type="text"
+                  id="in-DOMAIN"
+                  autocomplete="off"
+                  spellcheck="false"
+                  autocapitalize="off"
+                  aria-describedby="hint-DOMAIN err-DOMAIN warn-DOMAIN"
+                  aria-required="true"
+                  maxlength="218"
+                />
+                <p class="error" id="err-DOMAIN"></p>
+                <p class="warn" id="warn-DOMAIN"></p>
+              </div>
+              <p>
+                Platform:
+                <code><span class="fill" data-fill="P" data-q="raw">&lt;platform host&gt;</span></code
+                >. Storefronts:
+                <code
+                  >&lt;key&gt;.<span class="fill" data-fill="S" data-q="raw"
+                    >&lt;storefront domain&gt;</span
+                  ></code
+                >.
+              </p>
+              <div class="field" data-field="VM_IP">
+                <label for="in-VM_IP">External IP address of the VM</label>
+                <p class="hint" id="hint-VM_IP">
+                  From <a href="#step-ip">step 4</a>. Only the DNS records use it.
+                </p>
+                <input
+                  type="text"
+                  id="in-VM_IP"
+                  autocomplete="off"
+                  spellcheck="false"
+                  autocapitalize="off"
+                  aria-describedby="hint-VM_IP err-VM_IP warn-VM_IP"
+                  aria-required="true"
+                  maxlength="15"
+                />
+                <p class="error" id="err-VM_IP"></p>
+                <p class="warn" id="warn-VM_IP"></p>
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>E-mail addresses</legend>
+              <div class="field" data-field="ACME_EMAIL">
+                <label for="in-ACME_EMAIL">Your e-mail address for Let's Encrypt</label>
+                <p class="hint" id="hint-ACME_EMAIL">
+                  Your own real address. Caddy registers it with Let's Encrypt for your certificates, and the
+                  page takes no placeholder here.
+                </p>
+                <input
+                  type="text"
+                  id="in-ACME_EMAIL"
+                  autocomplete="off"
+                  spellcheck="false"
+                  autocapitalize="off"
+                  aria-describedby="hint-ACME_EMAIL err-ACME_EMAIL warn-ACME_EMAIL"
+                  aria-required="true"
+                  maxlength="254"
+                />
+                <p class="error" id="err-ACME_EMAIL"></p>
+                <p class="warn" id="warn-ACME_EMAIL"></p>
+              </div>
+              <div class="field" data-field="ADMIN_EMAIL">
+                <label for="in-ADMIN_EMAIL">E-mail of the first platform admin</label>
+                <p class="hint" id="hint-ADMIN_EMAIL">
+                  You sign up with it in <a href="#step-admin">step 17</a>. It starts as the address above and
+                  may be another one: any address works, because no mail leaves the VM.
+                </p>
+                <input
+                  type="text"
+                  id="in-ADMIN_EMAIL"
+                  autocomplete="off"
+                  spellcheck="false"
+                  autocapitalize="off"
+                  aria-describedby="hint-ADMIN_EMAIL err-ADMIN_EMAIL warn-ADMIN_EMAIL"
+                  aria-required="true"
+                  maxlength="254"
+                />
+                <p class="error" id="err-ADMIN_EMAIL"></p>
+                <p class="warn" id="warn-ADMIN_EMAIL"></p>
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>Stripe test mode</legend>
+              <div class="field secret" data-field="STRIPE_SK_TEST">
+                <label for="in-STRIPE_SK_TEST">Stripe secret test key</label>
+                <p class="hint" id="hint-STRIPE_SK_TEST"><code>sk_test_…</code>.</p>
+                <div class="secret-input">
+                  <input
+                    type="password"
+                    id="in-STRIPE_SK_TEST"
+                    autocomplete="off"
+                    spellcheck="false"
+                    autocapitalize="off"
+                    autocorrect="off"
+                    aria-describedby="hint-STRIPE_SK_TEST err-STRIPE_SK_TEST warn-STRIPE_SK_TEST"
+                    aria-required="true"
+                    maxlength="255"
+                  />
+                  <button
+                    type="button"
+                    class="show"
+                    data-toggle-for="in-STRIPE_SK_TEST"
+                    aria-controls="in-STRIPE_SK_TEST"
+                    aria-pressed="false"
+                  >
+                    Show
+                  </button>
+                </div>
+                <p class="error" id="err-STRIPE_SK_TEST"></p>
+                <p class="warn" id="warn-STRIPE_SK_TEST"></p>
+              </div>
+              <div class="field" data-field="STRIPE_PK_TEST">
+                <label for="in-STRIPE_PK_TEST">Stripe publishable test key</label>
+                <p class="hint" id="hint-STRIPE_PK_TEST"><code>pk_test_…</code> of the same account.</p>
+                <input
+                  type="text"
+                  id="in-STRIPE_PK_TEST"
+                  autocomplete="off"
+                  spellcheck="false"
+                  autocapitalize="off"
+                  aria-describedby="hint-STRIPE_PK_TEST err-STRIPE_PK_TEST warn-STRIPE_PK_TEST"
+                  aria-required="true"
+                  maxlength="255"
+                />
+                <p class="error" id="err-STRIPE_PK_TEST"></p>
+                <p class="warn" id="warn-STRIPE_PK_TEST"></p>
+              </div>
+              <div class="field secret" data-field="STRIPE_WHSEC_TEST">
+                <label for="in-STRIPE_WHSEC_TEST">Signing secret of the Stripe test webhook</label>
+                <p class="hint" id="hint-STRIPE_WHSEC_TEST">
+                  <code>whsec_…</code>. Recommended. Empty: its line is left out, and the webhook stays off.
+                </p>
+                <div class="secret-input">
+                  <input
+                    type="password"
+                    id="in-STRIPE_WHSEC_TEST"
+                    autocomplete="off"
+                    spellcheck="false"
+                    autocapitalize="off"
+                    autocorrect="off"
+                    aria-describedby="hint-STRIPE_WHSEC_TEST err-STRIPE_WHSEC_TEST warn-STRIPE_WHSEC_TEST"
+                    maxlength="255"
+                  />
+                  <button
+                    type="button"
+                    class="show"
+                    data-toggle-for="in-STRIPE_WHSEC_TEST"
+                    aria-controls="in-STRIPE_WHSEC_TEST"
+                    aria-pressed="false"
+                  >
+                    Show
+                  </button>
+                </div>
+                <p class="error" id="err-STRIPE_WHSEC_TEST"></p>
+                <p class="warn" id="warn-STRIPE_WHSEC_TEST"></p>
+              </div>
+            </fieldset>
+          </form>
+        </section>
+        <section id="s-vm">
+          <h2>Set up the VM</h2>
+          <section class="step" id="step-ssh" data-step="ssh">
+            <h3>
+              <span class="where-tag" data-where="vm">VM</span> 1. Open the SSH window, install three tools
+              and start tmux
+            </h3>
+            <p>
+              In the Google Cloud console, open
+              <a
+                class="src-ext"
+                href="https://console.cloud.google.com/compute/instances"
+                target="_blank"
+                rel="noopener noreferrer"
+                >VM instances</a
+              >
+              and press <strong>SSH</strong> in your VM's row. A terminal opens in a browser window
+              <a
+                class="src-ext"
+                href="https://docs.cloud.google.com/compute/docs/connect/ssh-in-browser"
+                target="_blank"
+                rel="noopener noreferrer"
+                >Google Cloud: SSH in the browser</a
+              >. Paste this box there and press Enter.
+            </p>
+            <pre
+              class="cmd"
+              data-where="vm"
+            ><code>sudo apt-get update &amp;&amp; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y git unzip tmux
+tmux new -A -s velexis</code></pre>
+            <div class="see">
+              <p>
+                <strong>You see:</strong> apt finishes, then a status bar at the bottom of the window: you are
+                in tmux. If the window closes, open SSH again and run <code>tmux attach -t velexis</code>.
+              </p>
+            </div>
+            <p>
+              <strong>Why:</strong> The build in <a href="#step-build">step 9</a> needs <code>git</code> and
+              <code>unzip</code>, and no script installs them
+              <span class="src" data-src="deploy/scripts/pack-release.sh"
+                >deploy/scripts/pack-release.sh</span
+              >
+              <span class="src" data-src="deploy/caddy/build/build-caddy.sh"
+                >deploy/caddy/build/build-caddy.sh</span
+              >. tmux keeps the long steps running when the browser window closes.
+            </p>
+            <p>
+              If apt says <code>Could not get lock</code>, the VM is still updating itself after its first
+              boot: wait a minute and paste the box again. An earlier run of <code>provision-vm.sh</code> that
+              stopped with the AllowUsers message changed nothing. This page never runs the steps
+              <code>harden</code> and <code>ssh</code>, where that check lives
+              <span class="src" data-src="deploy/scripts/provision-vm.sh"
+                >provision-vm.sh, runner_in_allowusers</span
+              >.
+            </p>
+          </section>
+          <section class="step" id="step-machine" data-step="machine">
+            <h3><span class="where-tag" data-where="vm">VM</span> 2. Check the machine</h3>
+            <pre
+              class="cmd"
+              data-where="vm"
+            ><code>. /etc/os-release; echo "$PRETTY_NAME / $(uname -m) / $(nproc) vCPU"; free -h | sed -n 2p; df -h / | sed -n 2p</code></pre>
+            <div class="see">
+              <p>
+                <strong>You see:</strong> <code>Ubuntu 24.04</code> with <code>LTS</code> and
+                <code>x86_64</code>, a <code>Mem:</code> line whose total is about 8 GB or more, and a disk
+                line with 30 GB or more available.
+              </p>
+            </div>
+            <p>
+              <strong>Why:</strong> The scripts run only on Ubuntu 24.04 LTS, and the Caddy build only on
+              x86_64
+              <span class="src" data-src="deploy/scripts/provision-vm.sh"
+                >deploy/scripts/provision-vm.sh</span
+              >
+              <span class="src" data-src="deploy/caddy/build/build-caddy.sh"
+                >deploy/caddy/build/build-caddy.sh</span
+              >. The build of <a href="#step-build">step 9</a> needs the memory and the disk: 8 GB and 30 GB
+              are an estimate, and the docs plan 8 GB for the VM
+              <span class="src" data-src="docs/mvp/deployment-single-vm.md"
+                >docs/mvp/deployment-single-vm.md</span
+              >.
+            </p>
+            <p>
+              Too little memory or disk: stop the VM, change its machine type or disk size in the console, and
+              start it. Do it now: a stop can change the IP, and steps 4 and 5 come later. Another system than
+              Ubuntu 24.04 LTS on x86_64: the VM needs a new boot disk with that image.
+            </p>
+          </section>
+          <section class="step" id="step-ports" data-step="ports">
+            <h3><span class="where-tag" data-where="web">Web</span> 3. Open ports 80 and 443</h3>
+            <p>
+              In
+              <a
+                class="src-ext"
+                href="https://console.cloud.google.com/compute/instances"
+                target="_blank"
+                rel="noopener noreferrer"
+                >VM instances</a
+              >, click your VM, then <strong>Edit</strong>. Under the firewall settings, tick
+              <strong>Allow HTTP traffic</strong> and <strong>Allow HTTPS traffic</strong>, then
+              <strong>Save</strong>. Skip this when both are ticked already. The console's labels can differ a
+              little: check them there.
+            </p>
+            <div class="see">
+              <p>
+                <strong>You see:</strong> the VM's network tags include <code>http-server</code> and
+                <code>https-server</code>.
+              </p>
+            </div>
+            <p>
+              <strong>Why:</strong> Caddy is the only process that listens on the internet: port 80 answers
+              Let's Encrypt's checks and sends browsers on to HTTPS, and port 443 serves the apps
+              <span class="src" data-src="deploy/caddy/Caddyfile">deploy/caddy/Caddyfile</span>
+              <span class="src" data-src="deploy/README.md">deploy/README.md</span>. SSH stays as Google Cloud
+              set it up.
+            </p>
+            <p>
+              If your VM is not on the <code>default</code> network, the tags may open nothing: create a
+              firewall rule in
+              <a
+                class="src-ext"
+                href="https://console.cloud.google.com/networking/firewalls/list"
+                target="_blank"
+                rel="noopener noreferrer"
+                >VPC network, Firewall</a
+              >
+              for ingress on TCP <code>80,443</code> from <code>0.0.0.0/0</code> to the target tags
+              <code>http-server</code> and <code>https-server</code>.
+            </p>
+          </section>
+          <section class="step" id="step-ip" data-step="ip">
+            <h3><span class="where-tag" data-where="web">Web</span> 4. Read the external IP</h3>
+            <p>
+              In
+              <a
+                class="src-ext"
+                href="https://console.cloud.google.com/compute/instances"
+                target="_blank"
+                rel="noopener noreferrer"
+                >VM instances</a
+              >, read your VM's <strong>External IP</strong> and type it into the field
+              <a href="#in-VM_IP">External IP address of the VM</a> above.
+            </p>
+            <div class="see">
+              <p><strong>You see:</strong> four numbers with dots between them.</p>
+            </div>
+            <p>
+              <strong>Why:</strong> Only the DNS records of <a href="#step-dns">step 5</a> use it. No file on
+              the VM holds the IP, so a new IP later means new records only (<a href="#s-ip"
+                >When the VM's IP changes</a
+              >)
+              <span class="src" data-src="deploy/env/platform-backend.env.example"
+                >platform-backend.env.example, STOREFRONT_IPV4</span
+              >.
+            </p>
+            <p>
+              No external IP shown: the VM has none. Add an ephemeral external address to its network
+              interface in the console.
+            </p>
+          </section>
+          <section class="step" id="step-dns" data-step="dns">
+            <h3>
+              <span class="where-tag" data-where="web">Web</span> 5. Add three DNS records at your registrar
+            </h3>
+            <p>
+              On your registrar's DNS page for
+              <span class="fill" data-fill="DOMAIN" data-q="raw">&lt;your domain&gt;</span>, add these three
+              records, each with the lowest TTL offered:
+            </p>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>Type</th>
+                    <th>Value</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><code>platform</code></td>
+                    <td><code>A</code></td>
+                    <td>
+                      <code><span class="fill" data-fill="VM_IP" data-q="raw">&lt;VM IP&gt;</span></code>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><code>*.platform</code></td>
+                    <td><code>A</code></td>
+                    <td>
+                      <code><span class="fill" data-fill="VM_IP" data-q="raw">&lt;VM IP&gt;</span></code>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><code>*.ota</code></td>
+                    <td><code>A</code></td>
+                    <td>
+                      <code><span class="fill" data-fill="VM_IP" data-q="raw">&lt;VM IP&gt;</span></code>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="see">
+              <p>
+                <strong>You see:</strong> the three records in the registrar's list.
+                <a href="#step-dns-check">step 6</a> checks them from the VM.
+              </p>
+            </div>
+            <p>
+              <strong>Why:</strong> These three records cover the six names Caddy serves, each with its own
+              Let's Encrypt certificate:
+              <span class="fill" data-fill="P" data-q="raw">&lt;platform host&gt;</span>, <code>admin.</code
+              ><span class="fill" data-fill="P" data-q="raw">&lt;platform host&gt;</span>, <code>api.</code
+              ><span class="fill" data-fill="P" data-q="raw">&lt;platform host&gt;</span>, <code>admin.</code
+              ><span class="fill" data-fill="S" data-q="raw">&lt;storefront domain&gt;</span>,
+              <code>api.</code
+              ><span class="fill" data-fill="S" data-q="raw">&lt;storefront domain&gt;</span> and every
+              storefront <code>&lt;key&gt;.</code
+              ><span class="fill" data-fill="S" data-q="raw">&lt;storefront domain&gt;</span>
+              <span class="src" data-src="deploy/caddy/Caddyfile">deploy/caddy/Caddyfile</span>.
+            </p>
+            <p>
+              If your registrar refuses <code>*.platform</code>, add six records instead, all with the same
+              value: <code>platform</code>, <code>admin.platform</code>, <code>api.platform</code>,
+              <code>admin.ota</code>, <code>api.ota</code> and <code>*.ota</code>
+              <span class="src" data-src="docs/mvp/deployment-single-vm.md">deployment-single-vm.md, §3</span
+              >.
+            </p>
+          </section>
+          <section class="step" id="step-dns-check" data-step="dns-check">
+            <h3><span class="where-tag" data-where="vm">VM</span> 6. Check the DNS records</h3>
+            <pre
+              class="cmd"
+              data-where="vm"
+            ><code>for h in <span class="fill" data-fill="P" data-q="raw">&lt;platform host&gt;</span> admin.<span class="fill" data-fill="P" data-q="raw">&lt;platform host&gt;</span> api.<span class="fill" data-fill="P" data-q="raw">&lt;platform host&gt;</span> admin.<span class="fill" data-fill="S" data-q="raw">&lt;storefront domain&gt;</span> api.<span class="fill" data-fill="S" data-q="raw">&lt;storefront domain&gt;</span> dnscheck.<span class="fill" data-fill="S" data-q="raw">&lt;storefront domain&gt;</span>; do printf '%-45s %s\n' "$h" "$(getent ahostsv4 "$h" | awk 'NR==1{print $1}')"; done</code></pre>
+            <div class="see">
+              <p>
+                <strong>You see:</strong> six lines, each ending with
+                <span class="fill" data-fill="VM_IP" data-q="raw">&lt;VM IP&gt;</span>.
+                <code>dnscheck.</code> stands for any storefront. A line with nothing or another address after
+                it: wait a few minutes and paste the box again.
+              </p>
+            </div>
+            <p>
+              <strong>Why:</strong> Caddy's certificates (<a href="#step-provision-3">step 13</a>) and
+              Stripe's webhook need these names to reach the VM.
+            </p>
+          </section>
+          <section class="step" id="step-code" data-step="code">
+            <h3><span class="where-tag" data-where="vm">VM</span> 7. Get the code</h3>
+            <pre
+              class="cmd"
+              data-where="vm"
+            ><code>cd ~ &amp;&amp; { [ -d velexis-ota ] || git clone <span class="fill" data-fill="REPO_URL" data-q="sh">&lt;repository&gt;</span> velexis-ota; }
+cd ~/velexis-ota &amp;&amp; git fetch -q origin &amp;&amp; PIN="$(git log -1 --format=%H origin/HEAD -- deploy/gcp-deployment/gcp-minimal.html)" &amp;&amp; if [ -z "$PIN" ]; then echo "origin/HEAD has no deploy/gcp-deployment/gcp-minimal.html: check the repository address"; else git checkout --detach "$PIN" &amp;&amp; git log -1 --format='%H %cd'; fi</code></pre>
+            <div class="see">
+              <p>
+                <strong>You see:</strong> as the last line, a commit id of 40 characters and its date: the
+                commit that last changed this page on the default branch. <code>origin/HEAD has no …</code>,
+                another error, or no such line: <code>~/velexis-ota</code> is not a clone of this repository
+                with this page on its default branch. Check the repository address, move the clone away with
+                <code>mv ~/velexis-ota ~/velexis-ota.old</code> and paste the box again.
+              </p>
+            </div>
+            <p>
+              <strong>Why:</strong> The clone stays on the commit of this page, so that the page and the
+              scripts belong together, and pasted again it fetches first, so an older clone moves to the
+              newest version of the page. Every later box reads that commit with
+              <code>git rev-parse HEAD</code>. No release exists to download, so the VM builds one itself in
+              <a href="#step-build">step 9</a>
+              <span class="src" data-src="deploy/scripts/pack-release.sh">deploy/scripts/pack-release.sh</span
+              >.
+            </p>
+          </section>
+          <section class="step" id="step-provision-1" data-step="provision-1">
+            <h3>
+              <span class="where-tag" data-where="vm">VM</span> 8. Provisioning, run 1: packages and Node.js
+            </h3>
+            <pre
+              class="cmd"
+              data-where="vm"
+            ><code>cd ~/velexis-ota &amp;&amp; sudo bash deploy/scripts/provision-vm.sh --steps packages,node</code></pre>
+            <div class="see">
+              <p>
+                <strong>You see:</strong>
+                <code>==&gt; [&lt;time&gt;] Base packages and vendor repositories</code>, a long apt run, then
+                a <code>==&gt;</code> line that names Node.js and pnpm, and no line that starts with
+                <code>ERROR:</code>. It takes several minutes.
+              </p>
+            </div>
+            <p>
+              <strong>Why:</strong> The step <code>packages</code> adds the apt sources of Node.js,
+              PostgreSQL, Redis and Caddy with their pinned signing keys, and the step
+              <code>node</code> installs Node.js and pnpm, which the build needs
+              <span class="src" data-src="deploy/scripts/provision-vm.sh"
+                >provision-vm.sh, steps packages and node</span
+              >. The script is idempotent, so a second run is safe.
+            </p>
+          </section>
+          <section class="step" id="step-build" data-step="build">
+            <h3><span class="where-tag" data-where="vm">VM</span> 9. Build and pack the release</h3>
+            <pre
+              class="cmd"
+              data-where="vm"
+            ><code>cd ~/velexis-ota &amp;&amp; export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+pnpm install --frozen-lockfile &amp;&amp; pnpm build &amp;&amp; bash deploy/scripts/pack-release.sh</code></pre>
+            <div class="see">
+              <p>
+                <strong>You see:</strong> after several minutes, the last line
+                <code
+                  >==&gt; release ready: release/&lt;commit&gt; (&lt;size&gt;), apps: platform-backend
+                  ota-backend platform-frontend platform-admin ota-admin storefront</code
+                >.
+              </p>
+            </div>
+            <p>
+              <strong>Why:</strong> <code>velexis-deploy</code> takes only a packed release folder, built with
+              the VM's own Node.js
+              <span class="src" data-src="deploy/scripts/deploy.sh">deploy.sh, check_node_major</span>.
+              <code>pack-release.sh</code> also builds the Velexis Caddy with its web application firewall and
+              checks it against its pinned SHA-256
+              <span class="src" data-src="deploy/scripts/pack-release.sh"
+                >deploy/scripts/pack-release.sh</span
+              >
+              <span class="src" data-src="deploy/caddy/build/versions.env"
+                >deploy/caddy/build/versions.env</span
+              >.
+            </p>
+            <p>
+              If the build stops with <code>Killed</code>, the VM ran out of memory. Run
+              <code
+                >pnpm exec turbo run build --concurrency=1 &amp;&amp; bash
+                deploy/scripts/pack-release.sh</code
+              >
+              in <code>~/velexis-ota</code>, or give the VM more memory (<a href="#step-machine">step 2</a>; a
+              new IP then means steps 4 and 5 again).
+            </p>
+          </section>
+          <section class="step" id="step-provision-2" data-step="provision-2">
+            <h3>
+              <span class="where-tag" data-where="vm">VM</span> 10. Provisioning, run 2: users, database,
+              Redis, Caddy, keys and env files
+            </h3>
+            <pre class="cmd" data-where="vm"><code>cd ~/velexis-ota &amp;&amp; SHA=$(git rev-parse HEAD)
+sudo CADDY_BINARY="$PWD/release/$SHA/caddy/bin/caddy" bash deploy/scripts/provision-vm.sh --steps users,postgres,redis,caddy,keys,database,envfiles</code></pre>
+            <div class="see">
+              <p>
+                <strong>You see:</strong> at least one <code>==&gt;</code> line per step and no
+                <code>ERROR:</code>. Two warnings are expected:
+                <code>DEPLOY_SSH_PUBKEY_FILE not set: the deploy workflow cannot log in yet</code>, and
+                <code>fill in the CHANGE_ME values: …</code>, which <a href="#step-env">step 12</a> fixes.
+              </p>
+            </div>
+            <p>
+              <strong>Why:</strong> These steps make the system users and folders, install PostgreSQL and
+              Redis, install Caddy with this release's build, create the key files and the database, and write
+              the 13 env files with their generated passwords
+              <span class="src" data-src="deploy/scripts/provision-vm.sh"
+                >provision-vm.sh, steps users to envfiles</span
+              >. The steps <code>scripts</code> and <code>caddyconf</code> wait for
+              <a href="#step-provision-3">step 13</a>, so that Caddy starts with your own names.
+            </p>
+          </section>
+          <section class="step" id="step-setter" data-step="setter">
+            <h3><span class="where-tag" data-where="vm">VM</span> 11. Write the env setter</h3>
+            <p>
+              This box writes the setter script <code>~/velexis-setenv.sh</code>. It holds no value of yours.
+            </p>
+            <pre class="cmd tall" data-where="vm" data-gen="setter"><code></code></pre>
+            <div class="see">
+              <p><strong>You see:</strong> nothing: the prompt comes back.</p>
+            </div>
+            <p>
+              <strong>Why:</strong> It is the full guide's setter, unchanged: it changes only existing
+              <code>NAME=</code> lines of one env file, reads the values from stdin only, refuses the
+              generated names and <code>CHANGE_ME</code>, keeps the file <code>root:root</code> 0600 and
+              prints names only
+              <span class="src" data-src="deploy/gcp-deployment/index.html">index.html, #tpl-setenv</span>. So
+              no value reaches a command line or the shell history.
+            </p>
+          </section>
+          <section class="step" id="step-env" data-step="env">
+            <h3><span class="where-tag" data-where="vm">VM</span> 12. Fill in the env files</h3>
+            <p>
+              This box sets the values of eight env files; the platform's Stripe keys and the
+              <code>PKFARE_*</code> lines stay as the templates have them. It holds your Stripe secrets, so it
+              turns the shell history off first and on again at its end. Run
+              <code>clear &amp;&amp; tmux clear-history</code> after it.
+            </p>
+            <pre class="cmd tall" data-where="vm" data-gen="env"><code></code></pre>
+            <div class="see">
+              <p>
+                <strong>You see:</strong> for each of the eight files,
+                <code>velexis-setenv: /etc/velexis/&lt;file&gt;.env: changed: &lt;names&gt;</code> and
+                <code>velexis-setenv: /etc/velexis/&lt;file&gt;.env is root:root 600</code>. A second run says
+                <code>nothing to change</code>. A refused line names the file and the variable, and leaves
+                that file as it was.
+              </p>
+            </div>
+            <p>
+              <strong>Why:</strong> <code>velexis-deploy</code> refuses every release while a value still
+              holds <code>CHANGE_ME</code>
+              <span class="src" data-src="deploy/scripts/deploy.sh">deploy.sh, check_env_files</span>, and the
+              apps refuse to start without their mail settings and public URLs
+              <span class="src" data-src="platform/backend/src/config.ts"
+                >platform/backend/src/config.ts</span
+              >
+              <span class="src" data-src="ota/backend/src/config.ts">ota/backend/src/config.ts</span>. Mail
+              goes to Mailpit on the VM (<code>SMTP_URL=smtp://127.0.0.1:1025</code>), and
+              <code>alert.env</code> and <code>backup.env</code> get harmless values only to clear
+              <code>CHANGE_ME</code>, since alerts and backups are left out
+              <span class="src" data-src="deploy/env/alert.env.example">deploy/env/alert.env.example</span>
+              <span class="src" data-src="deploy/env/backup.env.example">deploy/env/backup.env.example</span>.
+            </p>
+          </section>
+          <section class="step" id="step-provision-3" data-step="provision-3">
+            <h3>
+              <span class="where-tag" data-where="vm">VM</span> 13. Provisioning, run 3: scripts, units and
+              the Caddyfile
+            </h3>
+            <pre
+              class="cmd"
+              data-where="vm"
+            ><code>cd ~/velexis-ota &amp;&amp; sudo bash deploy/scripts/provision-vm.sh --steps scripts,caddyconf</code></pre>
+            <div class="see">
+              <p>
+                <strong>You see:</strong>
+                <code>==&gt; [&lt;time&gt;] Root-owned scripts and systemd units</code>, then
+                <code>==&gt; [&lt;time&gt;] Caddyfile and the web application firewall's rule files</code>,
+                and no <code>ERROR:</code>. Caddy now asks Let's Encrypt for your certificates.
+              </p>
+            </div>
+            <p>
+              <strong>Why:</strong> The step <code>scripts</code> installs <code>velexis-deploy</code>,
+              <code>velexis-run</code> and the systemd units, and the step <code>caddyconf</code> checks the
+              Caddyfile with your <code>caddy.env</code>, installs it and restarts Caddy
+              <span class="src" data-src="deploy/scripts/provision-vm.sh"
+                >provision-vm.sh, steps scripts and caddyconf</span
+              >.
+            </p>
+            <p>
+              If it says <code>the Caddyfile does not validate with /etc/velexis/caddy.env</code>, a value in
+              <code>caddy.env</code> is wrong: correct the domain field, paste
+              <a href="#step-env">step 12</a> again, then this box.
+            </p>
+          </section>
+          <section class="step" id="step-mailpit" data-step="mailpit">
+            <h3><span class="where-tag" data-where="vm">VM</span> 14. Install Mailpit, the e-mail catcher</h3>
+            <p>
+              Mailpit catches every e-mail the apps send, so you can verify sign-ups without a mail account.
+              The first box downloads Mailpit v1.29.7, the 1.29 release that CI's tests use
+              <span class="src" data-src=".github/workflows/ci.yml">ci.yml, axllent/mailpit:v1.29</span>,
+              checks its SHA-256, and only then installs it.
+            </p>
+            <pre class="cmd" data-where="vm"><code>( cd "$(mktemp -d)" &amp;&amp;
+curl -fsSLo mailpit-linux-amd64.tar.gz https://github.com/axllent/mailpit/releases/download/v1.29.7/mailpit-linux-amd64.tar.gz &amp;&amp;
+echo '2ca8202f34b0ce35cf2144671ea6a0e43470c4a3621873e107dad440fd39f2b2  mailpit-linux-amd64.tar.gz' | sha256sum -c - &amp;&amp;
+tar -xzf mailpit-linux-amd64.tar.gz mailpit &amp;&amp;
+sudo install -o root -g root -m 0755 mailpit /usr/local/bin/mailpit ) &amp;&amp;
+/usr/local/bin/mailpit version --no-release-check</code></pre>
+            <div class="see">
+              <p>
+                <strong>You see:</strong> <code>mailpit-linux-amd64.tar.gz: OK</code>, then
+                <code>/usr/local/bin/mailpit v1.29.7 compiled with go… on linux/amd64</code>. If the check
+                says <code>FAILED</code>, nothing was installed: do not go on.
+              </p>
+            </div>
+            <p>
+              Mailpit's release has no checksum file, so this page pins the SHA-256 of the file it was checked
+              with
+              <a
+                class="src-ext"
+                href="https://github.com/axllent/mailpit/releases/tag/v1.29.7"
+                target="_blank"
+                rel="noopener noreferrer"
+                >GitHub: axllent/mailpit v1.29.7</a
+              >.
+            </p>
+            <p>The second box writes Mailpit's systemd unit, starts it and checks it.</p>
+            <pre
+              class="cmd"
+              data-where="vm"
+            ><code>sudo tee /etc/systemd/system/mailpit.service &gt;/dev/null &lt;&lt;'VELEXIS_END_OF_UNIT'
+[Unit]
+Description=Mailpit e-mail catcher of the toy VM (SMTP and web UI on 127.0.0.1 only)
+After=network.target
+
+[Service]
+ExecStart=/usr/local/bin/mailpit --smtp 127.0.0.1:1025 --listen 127.0.0.1:8025 --database /var/lib/mailpit/mailpit.db --disable-version-check
+DynamicUser=yes
+StateDirectory=mailpit
+Restart=on-failure
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target
+VELEXIS_END_OF_UNIT
+sudo systemctl daemon-reload &amp;&amp; sudo systemctl enable --now mailpit
+sleep 2; systemctl is-active mailpit &amp;&amp; /usr/local/bin/mailpit readyz --listen 127.0.0.1:8025 &amp;&amp; echo "mailpit ready"</code></pre>
+            <div class="see">
+              <p>
+                <strong>You see:</strong> a <code>Created symlink</code> line, then <code>active</code> and
+                <code>mailpit ready</code>.
+              </p>
+            </div>
+            <p>
+              <strong>Why:</strong> The unit runs Mailpit as a dynamic user without root rights, keeps its
+              data in <code>/var/lib/mailpit</code>, and listens on 127.0.0.1 only: SMTP on port 1025, where
+              <a href="#step-env">step 12</a>'s <code>SMTP_URL</code> points, and its web UI and API on port
+              8025, so nothing outside the VM can reach it. Any program on the VM can read these e-mails,
+              sign-up links included, so use test accounts and test data only.
+            </p>
+          </section>
+          <section class="step" id="step-read-mail" data-step="read-mail">
+            <h3><span class="where-tag" data-where="vm">VM</span> 15. Read the newest e-mail</h3>
+            <p>
+              Every time this page waits for an e-mail, paste this box. It prints the newest message's
+              recipient, subject and the <code>https://</code> links of its text. Open the link you need in
+              your browser.
+            </p>
+            <pre
+              class="cmd"
+              data-where="vm"
+            ><code>curl -fsS http://127.0.0.1:8025/api/v1/message/latest | python3 -Ic 'import json,re,sys; d=sys.stdin.read() or sys.exit("No e-mail."); m=json.loads(d); print("To:", ", ".join(a["Address"] for a in m["To"] or [])); print("Subject:", m["Subject"]); print("\n".join(u.rstrip(".,;:!?") for u in re.findall(r"https://\S+", m["Text"])))'</code></pre>
+            <div class="see">
+              <p>
+                <strong>You see:</strong> <code>To: &lt;address&gt;</code>,
+                <code>Subject: &lt;subject&gt;</code> and one link per line. A
+                <code>curl: (22) … 404</code> line and <code>No e-mail.</code> mean none has arrived yet: wait
+                a minute and paste the box again.
+              </p>
+            </div>
+            <p>
+              When the newest message is not the one you wait for, list the last ten, newest first, with their
+              ids:
+            </p>
+            <pre
+              class="cmd"
+              data-where="vm"
+            ><code>curl -fsS 'http://127.0.0.1:8025/api/v1/messages?limit=10' | python3 -Ic 'import json,sys; d=sys.stdin.read() or sys.exit("No e-mail."); ms=json.loads(d)["messages"] or sys.exit("No e-mail."); print("\n".join(" | ".join([m["ID"], m["Created"], ", ".join(a["Address"] for a in m["To"] or []), m["Subject"]]) for m in ms))'</code></pre>
+            <p>
+              Then print one message by its id: paste this box, press Enter, and paste the id at the prompt
+              <code>Message id:</code>.
+            </p>
+            <pre
+              class="cmd"
+              data-where="vm"
+            ><code>read -r -p 'Message id: ' ID &amp;&amp; curl -fsS "http://127.0.0.1:8025/api/v1/message/$ID" | python3 -Ic 'import json,re,sys; d=sys.stdin.read() or sys.exit("No e-mail."); m=json.loads(d); print("To:", ", ".join(a["Address"] for a in m["To"] or [])); print("Subject:", m["Subject"]); print("\n".join(u.rstrip(".,;:!?") for u in re.findall(r"https://\S+", m["Text"])))'</code></pre>
+            <p>
+              <strong>Why:</strong> The boxes use Mailpit's API as the repository's tests do
+              <span class="src" data-src="packages/testing/src/mailpit.ts"
+                >packages/testing/src/mailpit.ts</span
+              >
+              <span class="src" data-src="tools/e2e/support/mailpit.ts">tools/e2e/support/mailpit.ts</span>,
+              with <code>curl</code> and the <code>python3</code> of Ubuntu 24.04 only.
+            </p>
+          </section>
+          <section class="step" id="step-deploy" data-step="deploy">
+            <h3><span class="where-tag" data-where="vm">VM</span> 16. Deploy</h3>
+            <pre class="cmd" data-where="vm"><code>cd ~/velexis-ota &amp;&amp; SHA=$(git rev-parse HEAD)
+sudo test -d "/srv/velexis/releases/$SHA" || sudo test -d "/srv/velexis/incoming/$SHA" || sudo cp -a "release/$SHA" "/srv/velexis/incoming/$SHA"
+sudo /usr/local/sbin/velexis-deploy "$SHA"</code></pre>
+            <div class="see">
+              <p>
+                <strong>You see:</strong> <code>deploy &lt;commit&gt; (previous: none)</code>,
+                <code>migrate platform</code>, <code>migrate reference</code>,
+                <code>migrate tenants (fan-out, concurrency 4)</code>, on this first deploy a line about the
+                tenant migration report, <code>load reference data</code>,
+                <code>restart velexis-…</code> seven times, and last <code>deploy &lt;commit&gt; done</code>.
+              </p>
+            </div>
+            <p>
+              <strong>Why:</strong> <code>velexis-deploy</code> checks the release's checksums, its Node.js
+              and your env files, runs the migrations, loads the reference data, then starts the seven apps
+              and waits until each one is healthy
+              <span class="src" data-src="deploy/scripts/deploy.sh">deploy/scripts/deploy.sh</span>. The box
+              copies the release with <code>cp -a</code> and never moves it: a move would hand files that the
+              build shares with your clone to root, and break every later build there.
+            </p>
+            <p>Then check the apps:</p>
+            <pre class="cmd" data-where="vm"><code>sudo /usr/local/sbin/velexis-deploy --status
+for p in 3101 4001 3100 4000 3000 3001 3002; do printf '%s ' "$p"; curl -fsS --max-time 3 "http://127.0.0.1:$p/health/ready" || printf 'FAIL'; echo; done</code></pre>
+            <div class="see">
+              <p>
+                <strong>You see:</strong> <code>current: /srv/velexis/releases/&lt;commit&gt;</code>, seven
+                units <code>active</code>, then seven ports with an answer and no <code>FAIL</code>. In your
+                browser,
+                <code
+                  >https://<span class="fill" data-fill="P" data-q="raw">&lt;platform host&gt;</span>/</code
+                >
+                opens the portal with a valid certificate.
+              </p>
+            </div>
+            <p data-noise>
+              Failures of <code>velexis-backup</code>, <code>velexis-ship-logs</code>,
+              <code>velexis-log-review</code>, <code>velexis-healthcheck</code> and
+              <code>velexis-alert@…</code> in the journal are expected on this VM: backups, log shipping and
+              alert e-mail are not set up, and none of them stops or restarts an app
+              <span class="src" data-src="deploy/env/healthcheck.env.example"
+                >deploy/env/healthcheck.env.example</span
+              >.
+            </p>
+            <p>
+              A refused deploy names <code>&lt;file&gt;:&lt;VARIABLE&gt;</code> and changes nothing: correct
+              the value with <a href="#step-env">step 12</a> and paste the first box again.
+            </p>
+          </section>
+        </section>
+        <section id="s-apps">
+          <h2>The first admin and Amadeus</h2>
+          <section class="step" id="step-admin" data-step="admin">
+            <h3>
+              <span class="where-tag" data-where="web">Web</span>
+              <span class="where-tag" data-where="vm">VM</span> 17. The first platform admin
+            </h3>
+            <ol>
+              <li>
+                <span class="where-tag" data-where="web">Web</span> Open
+                <code
+                  >https://<span class="fill" data-fill="P" data-q="raw">&lt;platform host&gt;</span
+                  >/sign-up</code
+                >. Enter your name,
+                <span class="fill" data-fill="ADMIN_EMAIL" data-q="raw">&lt;admin e-mail&gt;</span> and a
+                password of at least 12 characters with a letter and a digit, not a common one. Accept the
+                terms and sign up
+                <span class="src" data-src="platform/docs/flows/signup-and-create-ota.md"
+                  >platform/docs/flows/signup-and-create-ota.md</span
+                >.
+              </li>
+              <li>
+                <span class="where-tag" data-where="vm">VM</span> Paste the box of
+                <a href="#step-read-mail">step 15</a>. It shows
+                <code>Subject: Confirm your e-mail address for Velexis</code> and a link
+                <code
+                  >https://<span class="fill" data-fill="P" data-q="raw">&lt;platform host&gt;</span
+                  >/verify-email?token=…</code
+                >. Open that link: it takes you to the sign-in page.
+              </li>
+              <li>
+                <span class="where-tag" data-where="web">Web</span> Sign in at
+                <code
+                  >https://<span class="fill" data-fill="P" data-q="raw">&lt;platform host&gt;</span
+                  >/sign-in</code
+                >. Open
+                <code
+                  >https://<span class="fill" data-fill="P" data-q="raw">&lt;platform host&gt;</span
+                  >/account/security</code
+                >, turn on two-factor authentication with your authenticator app, and keep the recovery codes.
+              </li>
+              <li>
+                <span class="where-tag" data-where="vm">VM</span> Make your account the first platform admin:
+                <pre
+                  class="cmd"
+                  data-where="vm"
+                ><code>sudo velexis-run platform node dist/cli.js admin:grant <span class="fill" data-fill="ADMIN_EMAIL" data-q="sh">&lt;admin e-mail&gt;</span> --operator "$USER"</code></pre>
+                <div class="see">
+                  <p>
+                    <strong>You see:</strong>
+                    <code>… is now a platform admin; one audit row admin.granted was written.</code> Otherwise
+                    it names the reason, for example that the address is not verified yet or the account has
+                    no MFA, and changes nothing.
+                  </p>
+                </div>
+              </li>
+              <li>
+                <span class="where-tag" data-where="web">Web</span> Sign in at
+                <code
+                  >https://admin.<span class="fill" data-fill="P" data-q="raw">&lt;platform host&gt;</span
+                  >/sign-in</code
+                >
+                with your password and a code from the app.
+              </li>
+            </ol>
+            <p>
+              <strong>Why:</strong> Every sign-up needs its e-mail verified, and
+              <code>admin:grant</code> takes only a verified account with MFA on
+              <span class="src" data-src="platform/backend/src/admin/admin-cli.commands.ts"
+                >platform/backend/src/admin/admin-cli.commands.ts</span
+              >. <code>"$USER"</code> is your login name: the shell fills it in for the audit row, so the page
+              asks for no name.
+            </p>
+            <p>
+              No e-mail after a few minutes: paste the box of <a href="#step-read-mail">step 15</a> again,
+              check Mailpit with <code>systemctl is-active mailpit</code>, then run
+              <code>sudo journalctl -u velexis-platform-worker -n 50 --no-pager</code>. A mail that could not
+              be sent is tried five times in all
+              <span class="src" data-src="platform/backend/src/notifications/email.processor.ts"
+                >platform/backend/src/notifications/email.processor.ts</span
+              >
+              <span class="src" data-src="ota/backend/src/notifications/notifications.processor.ts"
+                >ota/backend/src/notifications/notifications.processor.ts</span
+              >; after that, ask for a new link under <strong>Need a new link?</strong> on the portal's
+              check-your-e-mail page
+              <span class="src" data-src="platform/frontend/src/lib/strings.ts"
+                >platform/frontend/src/lib/strings.ts</span
+              >.
+            </p>
+          </section>
+          <section class="step" id="step-amadeus" data-step="amadeus">
+            <h3>
+              <span class="where-tag" data-where="web">Web</span> 18. The Amadeus test account and its offices
+            </h3>
+            <ol>
+              <li>
+                At
+                <code
+                  >https://admin.<span class="fill" data-fill="P" data-q="raw">&lt;platform host&gt;</span
+                  >/amadeus/accounts</code
+                >, choose <strong>Set up the Test account</strong>. Fill in <strong>Name</strong> (for example
+                <code>Velexis test</code>), <strong>Amadeus host</strong>
+                <code>https://test.travel.api.amadeus.com</code>, <strong>Client id</strong> and
+                <strong>Client secret</strong>. Choose <strong>Save and verify</strong> and enter a code from
+                your authenticator app. The page updates on its own when the verification is done.
+              </li>
+              <li>
+                At
+                <code
+                  >https://admin.<span class="fill" data-fill="P" data-q="raw">&lt;platform host&gt;</span
+                  >/amadeus/offices</code
+                >, under <strong>Add offices</strong>, choose the test account, paste your
+                <strong>Office ids</strong>, one per line, and choose <strong>Add offices</strong>.
+              </li>
+            </ol>
+            <div class="see">
+              <p>
+                <strong>You see:</strong> the test account with the status <strong>Active</strong>, and after
+                <strong>Add offices</strong> a line such as <code>1 office was added:</code> with your ids.
+                <strong>Invalid credentials</strong>: the client id or the secret is wrong. Correct the client
+                id with <strong>Edit details</strong> or the secret with <strong>Rotate secret</strong>: the
+                account is then verified again.
+              </p>
+            </div>
+            <p>
+              <strong>Why:</strong> The OTAs search and book through this account, each with one office of its
+              pool
+              <span class="src" data-src="platform/admin/src/lib/strings.ts"
+                >platform/admin/src/lib/strings.ts, AMADEUS_ACCOUNT_FORM_STRINGS and ADD_OFFICES_STRINGS</span
+              >
+              <span class="src" data-src="platform/docs/flows/amadeus-connection.md"
+                >platform/docs/flows/amadeus-connection.md</span
+              >.
+            </p>
+            <p>
+              <strong>Do this before you create any OTA.</strong> An OTA created while the account is not
+              <strong>Active</strong>, or with no available office, gets no Amadeus connection that works, and
+              its storefront says <strong>Flight search is not available yet</strong>
+              <span class="src" data-src="platform/docs/flows/provisioning.md"
+                >provisioning.md, assign_amadeus_office</span
+              >
+              <span class="src" data-src="ota/frontend/src/lib/i18n.js">ota/frontend/src/lib/i18n.js</span>.
+              The repair: at
+              <code
+                >https://admin.<span class="fill" data-fill="P" data-q="raw">&lt;platform host&gt;</span
+                >/amadeus/offices</code
+              >, choose <strong>Assign</strong> on an available office and enter the OTA's key
+              <span class="src" data-src="platform/admin/src/lib/strings.ts"
+                >platform/admin/src/lib/strings.ts, OFFICE_ACTION_STRINGS</span
+              >.
+            </p>
+          </section>
+        </section>
+        <section id="s-ota">
+          <h2>Try a sample OTA</h2>
+          <section class="step" id="step-ota" data-step="ota">
+            <h3><span class="where-tag" data-where="web">Web</span> 19. Create a sample OTA</h3>
+            <ol>
+              <li>
+                Signed in to the portal, open
+                <code
+                  >https://<span class="fill" data-fill="P" data-q="raw">&lt;platform host&gt;</span
+                  >/otas/new</code
+                >
+                (<strong>Create your OTA</strong>).
+              </li>
+              <li>
+                Give a name and a key such as <code>sampleone</code>: 3 to 30 lower-case letters and digits,
+                starting with a letter. Reserved words such as <code>demo</code>, <code>test</code>,
+                <code>admin</code> and <code>api</code> are refused. Choose a country, a currency and a time
+                zone.
+              </li>
+              <li>Choose the plan offered, review, and choose <strong>Create OTA</strong>.</li>
+            </ol>
+            <div class="see">
+              <p>
+                <strong>You see:</strong> the setup page, which updates on its own until the OTA is active.
+              </p>
+            </div>
+            <p>
+              <strong>Why:</strong> Velexis then builds the OTA's database schema and gives it a free test
+              office, a Stripe test connection and test API keys
+              <span class="src" data-src="platform/docs/flows/provisioning.md"
+                >platform/docs/flows/provisioning.md</span
+              >. An account may have up to 3 OTAs, and each needs its own office id
+              <span class="src" data-src="deploy/env/platform-backend.env.example"
+                >platform-backend.env.example, MAX_TENANTS_PER_ACCOUNT</span
+              >.
+            </p>
+            <p>
+              Every other person who signs up, an OTA owner for example, verifies the address with the box of
+              <a href="#step-read-mail">step 15</a> too.
+            </p>
+          </section>
+          <section class="step" id="step-book" data-step="book">
+            <h3><span class="where-tag" data-where="web">Web</span> 20. Search and book on its storefront</h3>
+            <ol>
+              <li>
+                Open
+                <code
+                  >https://&lt;key&gt;.<span class="fill" data-fill="S" data-q="raw"
+                    >&lt;storefront domain&gt;</span
+                  >/</code
+                >. The first visit can take a few seconds, while Caddy gets the storefront's certificate. The
+                storefront shows a <strong>Test mode</strong> banner.
+              </li>
+              <li>
+                Search a busy route between two large airports, a few weeks ahead, and choose an offer. The
+                flights come from Amadeus's test environment.
+              </li>
+              <li>
+                At the checkout, enter made-up traveller details and any contact address, and accept the
+                terms.
+              </li>
+              <li>
+                Pay with Stripe's test card <code>4242 4242 4242 4242</code>, any future expiry date, any CVC
+                and any postal code, and choose <strong>Pay</strong>
+                <a
+                  class="src-ext"
+                  href="https://docs.stripe.com/testing"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  >Stripe docs: test cards</a
+                >. The page then books the flight itself: wait for the confirmation.
+              </li>
+            </ol>
+            <div class="see">
+              <p>
+                <strong>You see:</strong> the confirmation page with <strong>Your tickets are issued</strong>,
+                or <strong>There is a problem with your tickets</strong> when Amadeus's test environment does
+                not issue them: the booking and the payment exist either way. In the portal,
+                <strong>Open console</strong> on the OTA's page opens its admin, with the booking under
+                <strong>Bookings</strong> and its payment under <strong>Payments</strong>. Stripe's test
+                Dashboard shows the payment. The confirmation e-mail is in Mailpit: paste the box of
+                <a href="#step-read-mail">step 15</a>.
+              </p>
+            </div>
+            <p>
+              <strong>Why:</strong> The checkout completes without waiting for the webhook: Velexis reads the
+              payment from Stripe itself
+              <span class="src" data-src="ota/docs/flows/checkout-stripe.md"
+                >ota/docs/flows/checkout-stripe.md</span
+              >.
+            </p>
+          </section>
+        </section>
+        <section id="s-ip">
+          <h2>When the VM's IP changes</h2>
+          <p>
+            A stop and start of the VM can give it a new external IP; a restart from inside the VM keeps it.
+            The apps, PostgreSQL, Redis, Caddy and Mailpit start again on their own, and no file on the VM
+            holds the IP. So only the DNS records change:
+          </p>
+          <ol>
+            <li>
+              <span class="where-tag" data-where="web">Web</span> Read the new IP as in
+              <a href="#step-ip">step 4</a>. Type it, and your domain, into
+              <a href="#s-values">Your values</a>.
+            </li>
+            <li>
+              <span class="where-tag" data-where="web">Web</span> Change the three records of
+              <a href="#step-dns">step 5</a> to it.
+            </li>
+            <li>
+              <span class="where-tag" data-where="vm">VM</span> Paste the box of
+              <a href="#step-dns-check">step 6</a> until every line shows the new IP. Then
+              <code>https://<span class="fill" data-fill="P" data-q="raw">&lt;platform host&gt;</span>/</code>
+              works again.
+            </li>
+          </ol>
+        </section>
+        <section id="s-trouble">
+          <h2>If something fails</h2>
+          <ul>
+            <li>
+              apt says <code>Could not get lock</code>: the VM is still updating itself; wait a minute and
+              paste the box again.
+            </li>
+            <li>The build stops with <code>Killed</code>: see <a href="#step-build">step 9</a>.</li>
+            <li>
+              <a href="#step-provision-3">step 13</a> says the Caddyfile does not validate: correct the
+              domain, then paste <a href="#step-env">step 12</a> and
+              <a href="#step-provision-3">step 13</a> again.
+            </li>
+            <li>
+              <code>velexis-deploy</code> names <code>&lt;file&gt;:&lt;VARIABLE&gt;</code>: correct it with
+              <a href="#step-env">step 12</a> and deploy again.
+            </li>
+            <li>
+              A unit is not <code>active</code>:
+              <code>sudo journalctl -u &lt;unit&gt; -n 50 --no-pager</code> says why.
+            </li>
+            <li>
+              The browser shows a certificate error: paste <a href="#step-dns-check">step 6</a> again, then
+              read <code>sudo journalctl -u caddy -n 50 --no-pager</code>.
+            </li>
+            <li>
+              No e-mail: paste <a href="#step-read-mail">step 15</a> again, then read
+              <code>sudo journalctl -u velexis-platform-worker -n 50 --no-pager</code> (an OTA's mails:
+              <code>velexis-ota-worker</code>).
+            </li>
+            <li>
+              The storefront says <strong>Flight search is not available yet</strong>: the OTA has no working
+              Amadeus connection. Check that the account is <strong>Active</strong> and give the OTA an office
+              (<a href="#step-amadeus">step 18</a>).
+            </li>
+            <li>
+              The search says <strong>No flights found</strong>: Amadeus's test environment has no offer for
+              it. Try another busy route or other dates.
+            </li>
+            <li>
+              The checkout says <strong>Payments are not available yet</strong>: a Stripe test key is missing,
+              or the OTA has no Stripe test connection yet. Fill in both keys with
+              <a href="#step-env">step 12</a>, then run
+              <code>sudo systemctl restart velexis-ota-api velexis-ota-worker</code>.
+            </li>
+            <li>
+              The page says <strong>Your booking did not go through</strong>, or shows a new total: the offer
+              sold out or its price changed in Amadeus's test environment. Nothing was charged. Pay the new
+              total, or search again and choose another offer.
+            </li>
+          </ul>
+        </section>
+      </main>
+    </div>
+    <!-- prettier-ignore -->
+    <script type="text/plain" id="tpl-setenv">
+#!/usr/bin/env bash
+# velexis-setenv.sh: sets lines NAME=value of one Velexis env file, the values read from stdin only.
+# The Google Cloud guide (deploy/gcp-deployment/index.html, task X-077) carries this text in every env-file paste
+# block: the block writes it to ~/velexis-setenv.sh on the VM, then runs it for one env file, values on stdin only:
+#
+#   set +o history
+#   cat > ~/velexis-setenv.sh <<'VELEXIS_END_OF_SETENV'
+#   (this text)
+#   VELEXIS_END_OF_SETENV
+#   sudo -n bash ~/velexis-setenv.sh /etc/velexis/<name>.env <<'VELEXIS_END_OF_VALUES'
+#   NAME=value
+#   VELEXIS_END_OF_VALUES
+#   set -o history
+#
+# Rules (nothing is written unless every input line passes all of them):
+#   - every input line is NAME=value at column 0 (blank lines are skipped); each NAME once;
+#   - NAME is already a line NAME=... at column 0 of the file, exactly once, and no other line of the file assigns
+#     it in another way systemd reads (indented, or blanks around =); or NAME is on the file's append list below
+#     and the file has no such line yet, and then it is added at the end;
+#   - NAME is not one of the values provisioning generates (the @@NAME@@ lines of deploy/env/*.env.example);
+#   - the value is printable ASCII, holds no @@<CAPITALS>@@ (provision-vm.sh refuses those) and no CHANGE_ME
+#     (velexis-deploy refuses every release while a value holds it), and is one token that
+#     means the same to systemd's EnvironmentFile= and to bash's `.`: plain [A-Za-z0-9_.,:/@%+=-]*, or '...'
+#     without a ' inside, or "..." in which " \ $ and ` appear only escaped with a backslash;
+#   - a refusal names the input line and NAME, never a value, and leaves the file as it was.
+# It writes a temporary file in the file's own folder, gives it the file's owner, group and mode, and renames it
+# over the file. It prints names only. Values never reach the command line of any process: only bash built-ins
+# (read, printf, [[ ]]) touch them; mktemp, chown, chmod, mv and stat see paths only.
+set -euo pipefail
+umask 077
+export LC_ALL=C
+
+die() { printf 'velexis-setenv: %s\n' "$*" >&2; exit 1; }
+
+[ "$#" -eq 1 ] || die "usage: sudo -n bash ~/velexis-setenv.sh /etc/velexis/<name>.env <<'VELEXIS_END_OF_VALUES' ... (NAME=value lines on stdin)"
+target="$1"
+case "$target" in *.env) ;; *) die "$target is not an env file (*.env)" ;; esac
+if [ -L "$target" ] || [ ! -f "$target" ]; then die "$target is not a regular file"; fi
+dir="$(dirname -- "$target")"
+base="$(basename -- "$target")"
+
+# Names that may be added when the file lacks them (deployment-single-vm.md §6 and §12; neither is a template line).
+case "$base" in
+  caddy.env) appendable=" VELEXIS_WAF_ENGINE " ;;
+  backup.env) appendable=" SECURITY_LOG_LOCK_DAYS " ;;
+  *) appendable=" " ;;
+esac
+# Generated by provision-vm.sh (the @@NAME@@ lines of deploy/env/*.env.example): never set here.
+generated=" DATABASE_URL REDIS_URL REDIS_PASSWORD PLATFORM_BFF_KEY OTA_ADMIN_SERVICE_KEY PLATFORM_ADMIN_SERVICE_KEY VELEXIS_EDGE_SECRET DATABASE_MIGRATOR_URL DATABASE_PROVISIONER_URL "
+
+# One token that systemd and bash read the same way (the three forms of the header).
+re_plain='^[A-Za-z0-9_.,:/@%+=-]*$'
+re_single="^'[^']*'\$"
+# shellcheck disable=SC2016  # the $ and ` are the characters of the pattern, not expansions
+re_double='^"([^"\\$`]|\\["\\$`])*"$'
+
+# ---- the file: its lines, and where each NAME= line is -------------------------------------------------------
+mapfile -t lines <"$target"
+ends_with_newline=1
+if [ -s "$target" ] && [ -n "$(tail -c 1 -- "$target")" ]; then ends_with_newline=0; fi
+declare -A at=() count=() other=()
+for i in "${!lines[@]}"; do
+  line="${lines[$i]}"
+  if [[ "$line" =~ ^([A-Za-z_][A-Za-z0-9_]*)= ]]; then
+    name="${BASH_REMATCH[1]}"
+    at[$name]="$i"
+    count[$name]=$(( ${count[$name]:-0} + 1 ))
+  elif [[ "$line" =~ ^[[:blank:]]*([A-Za-z_][A-Za-z0-9_]*)[[:blank:]]*= ]]; then
+    other[${BASH_REMATCH[1]}]=1   # an assignment systemd reads too, though not at column 0
+  fi
+done
+
+# ---- stdin: check every line before anything is written -----------------------------------------------------
+problems=()
+declare -A seen=() new=()
+order=() appended=()
+n=0
+while IFS= read -r line || [ -n "$line" ]; do
+  n=$((n + 1))
+  line="${line%$'\r'}"
+  [ -n "$line" ] || continue
+  if [[ ! "$line" =~ ^([A-Z][A-Z0-9_]*)=(.*)$ ]]; then problems+=("input line $n is not NAME=value"); continue; fi
+  name="${BASH_REMATCH[1]}"
+  value="${BASH_REMATCH[2]}"
+  if [ -n "${seen[$name]:-}" ]; then problems+=("input line $n: $name is given twice"); continue; fi
+  seen[$name]=1
+  order+=("$name")
+  case "$generated" in *" $name "*) problems+=("input line $n: $name is generated by provision-vm.sh and is never set by hand"); continue ;; esac
+  if [[ "$value" == *[![:print:]]* ]]; then problems+=("input line $n: the value of $name holds a character that is not printable ASCII"); continue; fi
+  if [[ "$value" == *@@[A-Z]*@@* ]]; then problems+=("input line $n: the value of $name holds a @@NAME@@ placeholder"); continue; fi
+  if [[ "$value" == *CHANGE_ME* ]]; then problems+=("input line $n: the value of $name holds CHANGE_ME, which velexis-deploy refuses"); continue; fi
+  if [[ ! "$value" =~ $re_plain ]] && [[ ! "$value" =~ $re_single ]] && [[ ! "$value" =~ $re_double ]]; then
+    problems+=("input line $n: the value of $name is not one plain, '...' or \"...\" token (see the guide's quoting rules)")
+    continue
+  fi
+  if [ -n "${other[$name]:-}" ]; then problems+=("input line $n: $base assigns $name on a line that is not NAME= at column 0; edit it with sudoedit"); continue; fi
+  case "${count[$name]:-0}" in
+    1) new[$name]="$name=$value" ;;
+    0)
+      case "$appendable" in
+        *" $name "*) new[$name]="$name=$value"; appended+=("$name") ;;
+        *) problems+=("input line $n: $name is not a line of $base (unknown name)") ;;
+      esac ;;
+    *) problems+=("input line $n: $name is set on ${count[$name]} lines of $base; edit it with sudoedit") ;;
+  esac
+done
+
+if [ "${#problems[@]}" -gt 0 ]; then
+  printf 'velexis-setenv: %s\n' "${problems[@]}" >&2
+  die "nothing was written to $target"
+fi
+[ "${#seen[@]}" -gt 0 ] || die "no NAME=value line on stdin; nothing was written to $target"
+
+# ---- the new text: only the named lines change ---------------------------------------------------------------
+changed=() unchanged=()
+for name in "${order[@]}"; do
+  case " ${appended[*]:-} " in *" $name "*) continue ;; esac
+  i="${at[$name]}"
+  if [ "${lines[$i]}" = "${new[$name]}" ]; then unchanged+=("$name"); else lines[i]="${new[$name]}"; changed+=("$name"); fi
+done
+for name in "${appended[@]}"; do lines+=("${new[$name]}"); done
+if [ "${#changed[@]}" -eq 0 ] && [ "${#appended[@]}" -eq 0 ]; then
+  printf 'velexis-setenv: %s: nothing to change (unchanged: %s)\n' "$target" "${unchanged[*]}"
+  exit 0
+fi
+
+tmp="$(mktemp -- "$dir/.$base.setenv.XXXXXX")"
+trap 'rm -f -- "$tmp"' EXIT
+{
+  if [ "$ends_with_newline" = 1 ] || [ "${#appended[@]}" -gt 0 ]; then
+    printf '%s\n' "${lines[@]}"
+  else
+    last=$(( ${#lines[@]} - 1 ))
+    [ "$last" -eq 0 ] || printf '%s\n' "${lines[@]:0:$last}"
+    printf '%s' "${lines[$last]}"
+  fi
+} >"$tmp"
+chown --reference="$target" -- "$tmp"
+chmod --reference="$target" -- "$tmp"
+mv -f -- "$tmp" "$target"
+trap - EXIT
+
+printf 'velexis-setenv: %s: changed: %s\n' "$target" "${changed[*]:-(none)}"
+[ "${#appended[@]}" -eq 0 ] || printf 'velexis-setenv: %s: added: %s\n' "$target" "${appended[*]}"
+[ "${#unchanged[@]}" -eq 0 ] || printf 'velexis-setenv: %s: unchanged: %s\n' "$target" "${unchanged[*]}"
+printf 'velexis-setenv: %s is %s\n' "$target" "$(stat -c '%U:%G %a' -- "$target")"
+</script>
+    <script id="guide-logic">
+      (function () {
+        "use strict";
+
+        // The rules of the minimal Google Cloud guide (task X-078), without the DOM: its inputs and their patterns, the
+        // host names it derives from the domain, and the two boxes it generates (the setter and the env values). It
+        // reads no page and no browser object, so tools/ci/gcp-minimal.test.mjs runs it in node:vm. PLAIN, envToken,
+        // shQuote, pasteText and textOf are the full guide's (deploy/gcp-deployment/index.html), byte for byte.
+        const MASK = "\u2022".repeat(8);
+        const SMTP_URL = "smtp://127.0.0.1:1025";
+
+        // The code's own patterns: the CI test compares each with the code it names.
+        const ADDRESS =
+          "[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?";
+        const EMAIL_ADDRESS = new RegExp(`^(?=.{3,254}$)${ADDRESS}$`, "i"); // platform/backend/src/config.ts, ota/backend/src/config.ts
+        const STOREFRONT_BASE_DOMAIN_PATTERN =
+          /^(?=.{1,222}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/; // platform/backend/src/config.ts
+        const STRIPE_SECRET_TEST = /^(?:sk|rk)_test_[A-Za-z0-9_]+$/; // ota/backend/src/config.ts STRIPE_KEY_PATTERNS
+        const STRIPE_PUBLISHABLE_TEST = /^pk_test_[A-Za-z0-9_]+$/; // the same
+        const STRIPE_WEBHOOK_SECRET_PATTERN = /^whsec_[A-Za-z0-9+/=_-]{8,}$/; // ota/backend/src/config.ts
+        const STRIPE_PLACEHOLDER_SUFFIX = "_replace_me"; // the same: such a value counts as no key
+        // The page's own patterns.
+        const REPO_URL = /^https:\/\/github\.com\/[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/;
+        const DOMAIN = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+        const OCTET = "(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])";
+        const IPV4 = new RegExp(`^(?:${OCTET}\\.){3}${OCTET}$`);
+        const PATTERNS = Object.freeze({
+          EMAIL_ADDRESS,
+          STOREFRONT_BASE_DOMAIN_PATTERN,
+          STRIPE_SECRET_TEST,
+          STRIPE_PUBLISHABLE_TEST,
+          STRIPE_WEBHOOK_SECRET_PATTERN,
+          REPO_URL,
+          DOMAIN,
+          IPV4,
+        });
+
+        // ---- The inputs ------------------------------------------------------------------------------------------------
+        const INPUTS = Object.freeze(
+          [
+            [
+              "REPO_URL",
+              "Repository address",
+              REPO_URL,
+              "an address https://github.com/<owner>/<repository>",
+              160,
+              "repo",
+            ],
+            [
+              "DOMAIN",
+              "Your domain",
+              DOMAIN,
+              "a domain such as example.com, in lower case, without www.",
+              218,
+              "lower",
+            ],
+            [
+              "VM_IP",
+              "External IP address of the VM",
+              IPV4,
+              "four numbers from 0 to 255 with dots, such as 203.0.113.10",
+              15,
+            ],
+            ["ACME_EMAIL", "Your e-mail address for Let's Encrypt", EMAIL_ADDRESS, "one e-mail address", 254],
+            ["ADMIN_EMAIL", "E-mail of the first platform admin", EMAIL_ADDRESS, "one e-mail address", 254],
+            [
+              "STRIPE_SK_TEST",
+              "Stripe secret test key",
+              STRIPE_SECRET_TEST,
+              "sk_test_ or rk_test_, then letters, digits and _",
+              255,
+              "trim",
+              true,
+            ],
+            [
+              "STRIPE_PK_TEST",
+              "Stripe publishable test key",
+              STRIPE_PUBLISHABLE_TEST,
+              "pk_test_, then letters, digits and _",
+              255,
+            ],
+            [
+              "STRIPE_WHSEC_TEST",
+              "Signing secret of the Stripe test webhook",
+              STRIPE_WEBHOOK_SECRET_PATTERN,
+              "whsec_ and at least 8 more characters",
+              255,
+              "trim",
+              true,
+              false,
+            ],
+          ].map(
+            ([id, label, pattern, rule, maxLength, normalize = "trim", secret = false, required = true]) =>
+              Object.freeze({ id, label, pattern, rule, maxLength, normalize, secret, required }),
+          ),
+        );
+        const INPUT_BY_ID = new Map(INPUTS.map((input) => [input.id, input]));
+        const SECRET_IDS = INPUTS.filter((input) => input.secret).map((input) => input.id);
+
+        function normalizeOne(input, value) {
+          let raw = typeof value === "string" ? value.trim() : "";
+          if (input.normalize === "lower") raw = raw.toLowerCase();
+          if (input.normalize === "repo") {
+            for (let again = true; again;) {
+              again = false;
+              if (raw.endsWith("/")) [raw, again] = [raw.slice(0, -1), true];
+              if (raw.endsWith(".git")) [raw, again] = [raw.slice(0, -4), true];
+            }
+          }
+          return raw;
+        }
+        function normalize(values) {
+          const source = values !== null && typeof values === "object" ? values : {};
+          const out = {};
+          for (const input of INPUTS)
+            out[input.id] = normalizeOne(input, Object.hasOwn(source, input.id) ? source[input.id] : "");
+          return out;
+        }
+
+        // ---- The checks ------------------------------------------------------------------------------------------------
+        const PLACEHOLDER_MESSAGE =
+          "a reserved placeholder name (example.com, *.test, a TEST-NET address and the like): fine to try the page, but the Copy buttons that use it stay locked until you give your own";
+        const PLACEHOLDER_DOMAINS = ["example.com", "example.net", "example.org"];
+        const PLACEHOLDER_TLDS = ["example", "test", "invalid", "localhost"];
+        function isPlaceholderHost(host) {
+          const name = host.toLowerCase();
+          if (PLACEHOLDER_DOMAINS.some((domain) => name === domain || name.endsWith("." + domain)))
+            return true;
+          return PLACEHOLDER_TLDS.includes(name.split(".").pop());
+        }
+        const octets = (ip) => ip.split(".").map(Number);
+        const isTestNet = ([a, b, c]) =>
+          (a === 192 && b === 0 && c === 2) ||
+          (a === 198 && b === 51 && c === 100) ||
+          (a === 203 && b === 0 && c === 113);
+        const isNotPublic = ([a, b]) =>
+          a === 0 ||
+          a === 10 ||
+          a === 127 ||
+          (a === 100 && b >= 64 && b <= 127) ||
+          (a === 169 && b === 254) ||
+          (a === 172 && b >= 16 && b <= 31) ||
+          (a === 192 && b === 168) ||
+          a >= 224;
+
+        function validateFrom(v) {
+          const errors = {};
+          const warnings = {};
+          const reserved = [];
+          for (const input of INPUTS) {
+            const value = v[input.id];
+            if (value === "") continue;
+            if (value.length > input.maxLength) errors[input.id] = `at most ${input.maxLength} characters`;
+            else if (!input.pattern.test(value)) errors[input.id] = input.rule;
+            else if (value.includes("CHANGE_ME"))
+              errors[input.id] = "it may not hold CHANGE_ME: velexis-deploy refuses every release then";
+            else if (/@@[A-Z][^]*@@/.test(value))
+              errors[input.id] = "it may not hold @@NAME@@: provisioning refuses that";
+          }
+          if (v.DOMAIN !== "" && !errors.DOMAIN) {
+            if (!STOREFRONT_BASE_DOMAIN_PATTERN.test("ota." + v.DOMAIN))
+              errors.DOMAIN = "too long for the storefront names";
+            else if (v.DOMAIN.startsWith("www."))
+              warnings.DOMAIN = "the registered name usually has no www. in front";
+          }
+          if (v.VM_IP !== "" && !errors.VM_IP && isNotPublic(octets(v.VM_IP)))
+            errors.VM_IP = "an internal or special address: give the External IP of step 4";
+          for (const id of ["STRIPE_SK_TEST", "STRIPE_PK_TEST", "STRIPE_WHSEC_TEST"]) {
+            if (v[id] !== "" && !errors[id] && v[id].endsWith(STRIPE_PLACEHOLDER_SUFFIX))
+              errors[id] = "a placeholder of the templates, which the apps take as no key";
+          }
+          const placeholder = {
+            DOMAIN: v.DOMAIN !== "" && isPlaceholderHost(v.DOMAIN),
+            ACME_EMAIL:
+              v.ACME_EMAIL !== "" && isPlaceholderHost(v.ACME_EMAIL.slice(v.ACME_EMAIL.lastIndexOf("@") + 1)),
+            VM_IP: v.VM_IP !== "" && isTestNet(octets(v.VM_IP)),
+          };
+          for (const [id, hit] of Object.entries(placeholder)) {
+            if (hit && !errors[id]) {
+              reserved.push(id);
+              warnings[id] = PLACEHOLDER_MESSAGE;
+            }
+          }
+          return { errors, warnings, reserved };
+        }
+        function validate(values) {
+          return validateFrom(normalize(values));
+        }
+
+        // ---- Derived values ------------------------------------------------------------------------------------------
+        const DERIVED = Object.freeze({
+          P: (domain) => "platform." + domain,
+          S: (domain) => "ota." + domain,
+          PORTAL_URL: (domain) => "https://platform." + domain,
+          PLATFORM_ADMIN_URL: (domain) => "https://admin.platform." + domain,
+          OTA_ADMIN_URL: (domain) => "https://admin.ota." + domain,
+          OTA_API_URL: (domain) => "https://api.ota." + domain,
+          WEBHOOK_URL: (domain) => "https://api.ota." + domain + "/webhooks/stripe/velexis/test",
+          MAIL_FROM_PLATFORM: (domain) => "Velexis <no-reply@platform." + domain + ">",
+          MAIL_FROM_OTA: (domain) => "Velexis OTA <no-reply@ota." + domain + ">",
+        });
+        const DERIVED_KEYS = Object.keys(DERIVED);
+        function deriveFrom(v, errors) {
+          const ok = v.DOMAIN !== "" && !Object.hasOwn(errors, "DOMAIN");
+          const out = {};
+          for (const key of DERIVED_KEYS) out[key] = ok ? DERIVED[key](v.DOMAIN) : "";
+          return out;
+        }
+        function derive(values) {
+          const v = normalize(values);
+          return deriveFrom(v, validateFrom(v).errors);
+        }
+        /** The inputs a fill needs: an input itself, or the domain for every derived value. */
+        function needsOf(key) {
+          if (INPUT_BY_ID.has(key)) return { needs: [key], uses: [] };
+          if (DERIVED_KEYS.includes(key)) return { needs: ["DOMAIN"], uses: [] };
+          return { needs: [], uses: [], unknown: true };
+        }
+
+        // ---- The env files (step 12) -------------------------------------------------------------------------------------
+        // [file, [[NAME, source]]]: a source is an input, a derived value, or { constant }. A row of an optional input
+        // whose field is empty is left out.
+        const ENV_FILES = Object.freeze([
+          [
+            "caddy.env",
+            [
+              ["PLATFORM_BASE_DOMAIN", "P"],
+              ["STOREFRONT_BASE_DOMAIN", "S"],
+              ["ACME_EMAIL", "ACME_EMAIL"],
+            ],
+          ],
+          [
+            "platform-backend.env",
+            [
+              ["SMTP_URL", { constant: SMTP_URL }],
+              ["MAIL_FROM", "MAIL_FROM_PLATFORM"],
+              ["OPS_ALERT_EMAIL", "ADMIN_EMAIL"],
+              ["PUBLIC_PORTAL_URL", "PORTAL_URL"],
+              ["PUBLIC_PLATFORM_ADMIN_URL", "PLATFORM_ADMIN_URL"],
+              ["PUBLIC_OTA_ADMIN_URL", "OTA_ADMIN_URL"],
+              ["PUBLIC_OTA_API_URL", "OTA_API_URL"],
+              ["STOREFRONT_BASE_DOMAIN", "S"],
+            ],
+          ],
+          [
+            "platform-frontend.env",
+            [
+              ["PUBLIC_PORTAL_URL", "PORTAL_URL"],
+              ["PUBLIC_OTA_ADMIN_URL", "OTA_ADMIN_URL"],
+              ["STOREFRONT_BASE_DOMAIN", "S"],
+            ],
+          ],
+          [
+            "platform-admin.env",
+            [
+              ["PUBLIC_PLATFORM_ADMIN_URL", "PLATFORM_ADMIN_URL"],
+              ["PUBLIC_PORTAL_URL", "PORTAL_URL"],
+            ],
+          ],
+          [
+            "ota-backend.env",
+            [
+              ["SMTP_URL", { constant: SMTP_URL }],
+              ["MAIL_FROM", "MAIL_FROM_OTA"],
+              ["OPS_ALERT_EMAIL", "ADMIN_EMAIL"],
+              ["PUBLIC_OTA_API_URL", "OTA_API_URL"],
+              ["STOREFRONT_BASE_DOMAIN", "S"],
+              ["PUBLIC_OTA_ADMIN_URL", "OTA_ADMIN_URL"],
+              ["STRIPE_SECRET_KEY_TEST", "STRIPE_SK_TEST"],
+              ["STRIPE_PUBLISHABLE_KEY_TEST", "STRIPE_PK_TEST"],
+              ["STRIPE_WEBHOOK_SECRET_VELEXIS_TEST", "STRIPE_WHSEC_TEST"],
+            ],
+          ],
+          [
+            "ota-admin.env",
+            [
+              ["PUBLIC_OTA_ADMIN_URL", "OTA_ADMIN_URL"],
+              ["PUBLIC_PORTAL_URL", "PORTAL_URL"],
+            ],
+          ],
+          [
+            "alert.env",
+            [
+              ["ALERT_SMTP_USER", { constant: "" }],
+              ["ALERT_SMTP_PASSWORD", { constant: "" }],
+            ],
+          ],
+          ["backup.env", [["RCLONE_REMOTE", { constant: "offsite:unused" }]]],
+        ]);
+
+        // ---- Encoders and the text of a box: the full guide's ------------------------------------------------------------
+        const PLAIN = /^[A-Za-z0-9_.,:\/@%+=-]*$/;
+
+        function envToken(raw) {
+          if (/[^\x20-\x7e]/.test(raw)) throw new Error("printable ASCII only");
+          if (/@@[A-Z][^]*@@/.test(raw)) throw new Error("no @@NAME@@ placeholder");
+          if (raw.includes("CHANGE_ME")) throw new Error("no CHANGE_ME: velexis-deploy refuses it");
+          if (PLAIN.test(raw)) return raw;
+          if (!raw.includes("'")) return "'" + raw + "'";
+          return '"' + raw.replace(/[\\"$`]/g, (c) => "\\" + c) + '"';
+        }
+
+        function shQuote(raw) {
+          return "'" + raw.replaceAll("'", "'\\''") + "'";
+        }
+
+        /** The places of the boxes that are pasted into a shell: on this page only the VM. */
+        const SHELL_PLACES = ["vm"];
+        function pasteText(text, where) {
+          if (typeof text !== "string" || text === "") return text;
+          return SHELL_PLACES.includes(where) || text.startsWith("set +o history\n") ? `\n${text}` : text;
+        }
+
+        function textOf(segments, options) {
+          const reveal = options !== null && typeof options === "object" && options.reveal === true;
+          let out = "";
+          for (const segment of segments)
+            out += segment.secret !== undefined && !reveal ? MASK : segment.text;
+          return out;
+        }
+
+        // ---- The generated boxes: the setter (step 11) and the env values (step 12) -----------------------------------------
+        function boxes(values, setter) {
+          if (typeof setter !== "string" || setter === "" || !setter.endsWith("\n")) {
+            throw new TypeError(
+              "boxes(values, setter): setter is the text of #tpl-setenv, ending with a newline",
+            );
+          }
+          const v = normalize(values);
+          const { errors } = validateFrom(v);
+          const d = deriveFrom(v, errors);
+          const setterBox = {
+            id: "setter",
+            where: "vm",
+            needs: [],
+            uses: [],
+            segments: [
+              { text: "cat > ~/velexis-setenv.sh <<'VELEXIS_END_OF_SETENV'\n" },
+              { setter: true, text: setter },
+              { text: "VELEXIS_END_OF_SETENV" },
+            ],
+          };
+          const needs = [];
+          const uses = [];
+          const segments = [{ text: "set +o history\n" }];
+          const plain = (text) => {
+            const last = segments[segments.length - 1];
+            if (last && Object.keys(last).length === 1) last.text += text;
+            else segments.push({ text });
+          };
+          for (const [file, rows] of ENV_FILES) {
+            plain(`sudo -n bash ~/velexis-setenv.sh /etc/velexis/${file} <<'VELEXIS_END_OF_VALUES'\n`);
+            for (const [name, source] of rows) {
+              if (typeof source === "object") {
+                plain(name + "=" + envToken(source.constant) + "\n");
+                continue;
+              }
+              const input = INPUT_BY_ID.get(source);
+              const id = input ? source : "DOMAIN";
+              if (input && !input.required) {
+                if (!uses.includes(id)) uses.push(id);
+                if (v[id] === "") continue;
+              } else if (!needs.includes(id)) needs.push(id);
+              plain(name + "=");
+              if (v[id] === "" || Object.hasOwn(errors, id)) {
+                segments.push({ missing: id, text: "<" + INPUT_BY_ID.get(id).label + ">" });
+              } else {
+                let token = null;
+                try {
+                  token = envToken(input ? v[id] : d[source]);
+                } catch {
+                  token = null;
+                }
+                if (token === null)
+                  segments.push({ missing: id, text: "<" + INPUT_BY_ID.get(id).label + ">" });
+                else if (input && input.secret) segments.push({ secret: id, text: token });
+                else plain(token);
+              }
+              plain("\n");
+            }
+            plain("VELEXIS_END_OF_VALUES\n");
+          }
+          plain("set -o history");
+          return [setterBox, { id: "env", where: "vm", needs, uses, segments }];
+        }
+
+        globalThis.VelexisGcpMinimal = Object.freeze({
+          MASK,
+          SMTP_URL,
+          PATTERNS,
+          INPUTS,
+          SECRET_IDS,
+          DERIVED_KEYS,
+          ENV_FILES,
+          normalize,
+          validate,
+          derive,
+          needsOf,
+          envToken,
+          shQuote,
+          pasteText,
+          textOf,
+          boxes,
+        });
+      })();
+    </script>
+    <script id="guide-ui">
+      (function () {
+        "use strict";
+
+        // The page's DOM code: the fields, the fills, the generated boxes and Copy. All text goes in through
+        // textContent; every rule comes from #guide-logic (VelexisGcpMinimal). The functions marked as the full guide's
+        // are copied from deploy/gcp-deployment/index.html byte for byte.
+        const G = globalThis.VelexisGcpMinimal;
+        const $ = (id) => document.getElementById(id);
+
+        const WHERE = Object.freeze({
+          vm: "On the VM (the SSH window)",
+          web: "In the web page named above",
+        });
+        const WHY = Object.freeze({
+          invalid: "to fix",
+          placeholder: "a placeholder name",
+          unknown: "not a field of this page",
+        });
+        const INPUT_BY_ID = new Map(G.INPUTS.map((input) => [input.id, input]));
+        const SECRET = new Set(G.SECRET_IDS);
+        const DERIVED = new Set(G.DERIVED_KEYS);
+        const SECRET_DERIVED = new Set();
+
+        /** The text of the setter template, without the line break that follows its start tag. */
+        const SETTER = (() => {
+          const text = $("tpl-setenv").textContent;
+          return text.startsWith("\n") ? text.slice(1) : text;
+        })();
+
+        const state = { revealed: new Set(), unfolded: new Set() };
+        let model = null;
+        const records = [];
+        const fillLabels = new WeakMap();
+        /** Whether the admin's address still follows the Let's Encrypt address (until it is typed itself). */
+        let adminFollows = true;
+
+        // ---- The full guide's helpers ------------------------------------------------------------------------------------
+        function el(tag, attrs, text) {
+          const node = document.createElement(tag);
+          for (const [name, value] of Object.entries(attrs ?? {})) node.setAttribute(name, value);
+          if (text !== undefined) node.textContent = text;
+          return node;
+        }
+        const control = (id) => $("in-" + id);
+        const lowerFirst = (text) => text.charAt(0).toLowerCase() + text.slice(1);
+        let sayTimer = 0;
+        function say(message) {
+          const line = $("status-line");
+          if (!line) return;
+          line.textContent = "";
+          window.requestAnimationFrame(() => {
+            line.textContent = message;
+          });
+          // The bar is sticky: an old message would keep it taller than it needs to be.
+          window.clearTimeout(sayTimer);
+          sayTimer = window.setTimeout(() => {
+            line.textContent = "";
+          }, 12000);
+        }
+        function flash(button, label) {
+          const original = button.dataset.label ?? button.textContent;
+          button.dataset.label = original;
+          button.textContent = label;
+          window.clearTimeout(Number(button.dataset.timer ?? 0));
+          button.dataset.timer = String(
+            window.setTimeout(() => {
+              button.textContent = original;
+            }, 2500),
+          );
+        }
+
+        // ---- The model of the current values -------------------------------------------------------------------------------
+        function readValues() {
+          const values = {};
+          for (const input of G.INPUTS) {
+            const node = control(input.id);
+            if (node) values[input.id] = node.value;
+          }
+          return values;
+        }
+        function compute() {
+          const values = readValues();
+          const check = G.validate(values);
+          return {
+            values,
+            norm: G.normalize(values),
+            check,
+            reserved: new Set(check.reserved),
+            derived: G.derive(values),
+            boxes: new Map(G.boxes(values, SETTER).map((box) => [box.id, box])),
+          };
+        }
+        function problemOf(id, m, needed) {
+          if (!INPUT_BY_ID.has(id)) return "unknown";
+          if (Object.hasOwn(m.check.errors, id)) return "invalid";
+          if (m.norm[id] === "") return needed ? "missing" : null;
+          if (m.reserved.has(id)) return "placeholder";
+          return null;
+        }
+        function lockReasons(needs, uses, m) {
+          const reasons = [];
+          const seen = new Set();
+          for (const [ids, needed] of [
+            [needs, true],
+            [uses, false],
+          ]) {
+            for (const id of ids) {
+              if (seen.has(id)) continue;
+              seen.add(id);
+              const why = problemOf(id, m, needed);
+              if (why) reasons.push({ id, why });
+            }
+          }
+          return reasons;
+        }
+        function knownKey(key) {
+          return (INPUT_BY_ID.has(key) || DERIVED.has(key)) && !SECRET.has(key) && !SECRET_DERIVED.has(key);
+        }
+        function depsOf(key, m) {
+          if (!knownKey(key)) return { needs: [], uses: [], unknown: true };
+          return G.needsOf(key, m.values);
+        }
+        function valueOf(key, m, joiner = " ") {
+          const value = INPUT_BY_ID.has(key) ? m.norm[key] : m.derived[key];
+          if (Array.isArray(value)) return value.join(joiner);
+          return typeof value === "string" ? value : "";
+        }
+        function quoted(value, q) {
+          return q === "sh" ? G.shQuote(value) : value;
+        }
+
+        /** Shown unless it or a parent is hidden (this page has no modes). */
+        function isShown(node) {
+          for (let at = node; at && at !== document.body; at = at.parentElement) if (at.hidden) return false;
+          return true;
+        }
+
+        // ---- Fills and boxes: the full guide's --------------------------------------------------------------------------
+        function renderFill(node, m) {
+          if (!fillLabels.has(node)) fillLabels.set(node, node.textContent);
+          const key = node.dataset.fill;
+          const deps = depsOf(key, m);
+          const bad =
+            deps.unknown ||
+            lockReasons(deps.needs, deps.uses, m).some((reason) => reason.why !== "placeholder");
+          const text = bad ? fillLabels.get(node) : quoted(valueOf(key, m), node.dataset.q);
+          if (node.textContent !== text) node.textContent = text;
+          node.classList.toggle("missing", bad);
+        }
+        const headings = () => Array.from(document.querySelectorAll("main h2, main h3, main h4"));
+        function placeOf(pre, all) {
+          const row = pre.closest("tr");
+          if (row && row.dataset.name) return row.dataset.name;
+          let place = "";
+          for (const heading of all) {
+            if (heading.compareDocumentPosition(pre) & Node.DOCUMENT_POSITION_FOLLOWING) {
+              place = heading.textContent.replace(/\s+/g, " ").trim();
+            }
+          }
+          return place || "commands";
+        }
+        function decorate(pre, place) {
+          const wrapper = el("div", { class: pre.classList.contains("tall") ? "cmd tall" : "cmd" });
+          // What decides visibility moves from the box to its frame, so the bar hides with it.
+          if (pre.dataset.showIf) {
+            wrapper.dataset.showIf = pre.dataset.showIf;
+            delete pre.dataset.showIf;
+          }
+          for (const name of ["only-rehearsal", "only-production"]) {
+            if (pre.classList.contains(name)) wrapper.classList.add(name);
+          }
+          if (pre.dataset.modes) wrapper.dataset.modes = pre.dataset.modes;
+          const bar = el("div", { class: "cmd-bar" });
+          const where = el("span", { class: "where-label" }, WHERE[pre.dataset.where] ?? "Command");
+          const lock = el("span", { class: "lock-msg" });
+          lock.hidden = true;
+          const actions = el("span", { class: "cmd-actions" });
+          const reveal = el(
+            "button",
+            { type: "button", class: "reveal", "aria-pressed": "false" },
+            "Show secrets",
+          );
+          reveal.hidden = true;
+          const copy = el("button", { type: "button", class: "copy" }, "Copy");
+          copy.setAttribute("aria-label", `Copy: ${place} (${lowerFirst(where.textContent)})`);
+          const clear = el("button", { type: "button", class: "clear-clip" }, "Clear the clipboard");
+          clear.hidden = true;
+          actions.append(reveal, copy, clear);
+          bar.append(where, lock, actions);
+          const note = el(
+            "p",
+            { class: "clip-note" },
+            "This box holds a secret. Clipboard history (Windows Win+V, clipboard managers) may keep what you copied: clear it there too.",
+          );
+          note.hidden = true;
+          let code = pre.querySelector("code");
+          if (!code) {
+            code = el("code");
+            pre.append(code);
+          }
+          pre.classList.remove("cmd", "tall");
+          pre.replaceWith(wrapper);
+          wrapper.append(bar, pre, note);
+          const record = {
+            pre,
+            code,
+            wrapper,
+            where,
+            lock,
+            copy,
+            reveal,
+            clear,
+            note,
+            place,
+            gen: pre.dataset.gen ?? null,
+          };
+          copy.addEventListener("click", () => copyBox(record));
+          pre.addEventListener("copy", (event) => copyByHand(record, event));
+          reveal.addEventListener("click", () => {
+            if (state.revealed.has(record.gen)) state.revealed.delete(record.gen);
+            else state.revealed.add(record.gen);
+            update();
+          });
+          clear.addEventListener("click", () => clearClipboard(record));
+          return record;
+        }
+        function decorateBoxes() {
+          const pres = Array.from(document.querySelectorAll("pre.cmd"));
+          const all = headings();
+          const places = pres.map((pre) => placeOf(pre, all));
+          pres.forEach((pre, index) => {
+            const place = places[index];
+            const total = places.filter((other) => other === place).length;
+            const position = places.slice(0, index + 1).filter((other) => other === place).length;
+            records.push(decorate(pre, total > 1 ? `${place}, box ${position} of ${total}` : place));
+          });
+        }
+        const segmentOf = new WeakMap();
+        function segmentNodes(box, reveal, unfolded) {
+          const nodes = [];
+          const mark = (node, segment) => (segmentOf.set(node, segment), node);
+          for (const segment of box.segments) {
+            if (segment.setter) {
+              const lines = segment.text.split("\n").length - 1;
+              const button = el(
+                "button",
+                { type: "button", class: "unfold", "aria-expanded": String(unfolded), "data-unfold": box.id },
+                unfolded ? "Hide the setter" : `Show the setter (${lines} lines; Copy always copies them)`,
+              );
+              const gap = el("span", { class: "setter-gap" }, "\n");
+              gap.hidden = unfolded;
+              const body = el("span", { class: "setter-body" }, segment.text);
+              body.hidden = !unfolded;
+              nodes.push(mark(button, segment), mark(gap, segment), mark(body, segment));
+            } else if (segment.secret !== undefined) {
+              nodes.push(
+                mark(
+                  reveal
+                    ? el("span", { class: "secret-value" }, segment.text)
+                    : el(
+                        "span",
+                        { class: "secret-mask", role: "img", "aria-label": "hidden secret" },
+                        G.MASK,
+                      ),
+                  segment,
+                ),
+              );
+            } else if (segment.missing !== undefined) {
+              nodes.push(el("span", { class: "fill missing" }, segment.text));
+            } else {
+              nodes.push(document.createTextNode(segment.text));
+            }
+          }
+          return nodes;
+        }
+        function showLock(record, reasons) {
+          const locked = reasons.length > 0;
+          record.copy.disabled = locked;
+          record.wrapper.classList.toggle("locked", locked);
+          record.lock.hidden = !locked;
+          const signature = reasons.map((reason) => reason.id + ":" + reason.why).join(" ");
+          if (record.lockSignature === signature) return;
+          record.lockSignature = signature;
+          if (!locked) {
+            record.lock.replaceChildren();
+            return;
+          }
+          const nodes = [document.createTextNode("Fill in first: ")];
+          reasons.forEach((reason, index) => {
+            if (index > 0) nodes.push(document.createTextNode(", "));
+            const input = INPUT_BY_ID.get(reason.id);
+            if (input) {
+              nodes.push(
+                el(
+                  "a",
+                  { href: "#in-" + reason.id, class: "field-link", "data-field": reason.id },
+                  input.label,
+                ),
+              );
+            } else {
+              nodes.push(document.createTextNode(reason.id));
+            }
+            if (reason.why !== "missing") nodes.push(document.createTextNode(` (${WHY[reason.why]})`));
+          });
+          record.lock.replaceChildren(...nodes);
+        }
+        function renderGenerated(record, m) {
+          const box = m.boxes.get(record.gen);
+          if (!box) {
+            record.box = null;
+            record.code.textContent = `This page has no generated box named ${record.gen}.`;
+            showLock(record, [{ id: record.gen, why: "unknown" }]);
+            return;
+          }
+          record.box = box;
+          record.where.textContent = WHERE[box.where];
+          record.copy.setAttribute("aria-label", `Copy: ${record.place} (${lowerFirst(WHERE[box.where])})`);
+          if (box.showIf) record.wrapper.hidden = m.norm[box.showIf] !== "true";
+          const hasSecret = box.segments.some((segment) => segment.secret !== undefined);
+          const reveal = hasSecret && state.revealed.has(box.id);
+          const unfolded = state.unfolded.has(box.id);
+          record.reveal.hidden = !hasSecret;
+          record.reveal.setAttribute("aria-pressed", String(reveal));
+          record.reveal.textContent = reveal ? "Hide secrets" : "Show secrets";
+          const signature = `${reveal}|${unfolded}|${G.textOf(box.segments, { reveal })}`;
+          if (record.signature !== signature) {
+            record.signature = signature;
+            record.code.replaceChildren(...segmentNodes(box, reveal, unfolded));
+          }
+          showLock(record, lockReasons(box.needs, box.uses, m));
+        }
+        function staticDeps(code, m) {
+          const needs = [];
+          const uses = [];
+          for (const fill of code.querySelectorAll("[data-fill]")) {
+            if (!isShown(fill)) continue;
+            const deps = depsOf(fill.dataset.fill, m);
+            if (deps.unknown) needs.push(fill.dataset.fill);
+            needs.push(...deps.needs);
+            uses.push(...deps.uses);
+          }
+          return { needs, uses };
+        }
+        function renderStatic(record, m) {
+          const { needs, uses } = staticDeps(record.code, m);
+          for (const id of (record.pre.dataset.needs ?? "").split(/\s+/)) if (id !== "") needs.push(id);
+          showLock(record, lockReasons(needs, uses, m));
+        }
+        function staticText(code, m) {
+          let out = "";
+          const walk = (node) => {
+            for (const child of node.childNodes) {
+              if (child.nodeType === Node.TEXT_NODE) out += child.data;
+              else if (child.nodeType === Node.ELEMENT_NODE && isShown(child)) {
+                if (child.dataset.fill !== undefined)
+                  out += quoted(valueOf(child.dataset.fill, m), child.dataset.q);
+                else walk(child);
+              }
+            }
+          };
+          walk(code);
+          return out.replace(/\n+$/, "");
+        }
+
+        // ---- Copy and the clipboard: the full guide's --------------------------------------------------------------------
+        function copyWithSelection(text) {
+          const area = document.createElement("textarea");
+          area.value = text;
+          area.setAttribute("readonly", "");
+          area.style.position = "fixed";
+          area.style.top = "0";
+          area.style.opacity = "0";
+          document.body.append(area);
+          area.select();
+          let copied = false;
+          try {
+            copied = document.execCommand("copy");
+          } catch {
+            copied = false;
+          }
+          area.value = "";
+          area.remove();
+          return copied;
+        }
+        async function copyText(text) {
+          try {
+            if (navigator.clipboard && window.isSecureContext) {
+              await navigator.clipboard.writeText(text);
+              return true;
+            }
+          } catch {
+            // Fall back to a selection below.
+          }
+          return copyWithSelection(text);
+        }
+        function showFallback(record, text) {
+          if (!record.fallback) {
+            record.fallback = el("textarea", {
+              class: "fallback",
+              readonly: "",
+              rows: "8",
+              spellcheck: "false",
+              autocomplete: "off",
+              "aria-label": `The text of: ${record.place}`,
+            });
+            (record.wrapper ?? record.copy.parentNode).append(record.fallback);
+          }
+          record.fallback.value = text;
+          record.fallback.hidden = false;
+          record.fallback.focus();
+          record.fallback.select();
+          window.clearTimeout(record.fallbackTimer);
+          record.fallbackTimer = window.setTimeout(() => hideFallback(record), 60000);
+        }
+        function hideFallback(record) {
+          if (!record.fallback) return;
+          record.fallback.value = "";
+          record.fallback.hidden = true;
+        }
+        async function deliver(record, text, secret) {
+          const copied = await copyText(text);
+          if (copied) {
+            flash(record.copy, "Copied");
+            say(`Copied: ${record.place}.`);
+          } else {
+            showFallback(record, text);
+            flash(record.copy, "Select and copy by hand");
+            say(
+              "The browser refused to copy: the text is selected below the box; press Ctrl+C (Cmd+C on a Mac).",
+            );
+          }
+          if (secret) {
+            record.clear.hidden = false;
+            record.note.hidden = false;
+          }
+        }
+        function boxText(record) {
+          if (record.gen) return G.textOf(record.box.segments, { reveal: true });
+          return staticText(record.code, model);
+        }
+        function boxPlace(record) {
+          return record.gen ? record.box.where : record.pre.dataset.where;
+        }
+        async function copyBox(record) {
+          flushUpdate();
+          if (record.copy.disabled || !model) return;
+          if (record.gen) {
+            if (!record.box) return;
+            const secret = record.box.segments.some((segment) => segment.secret !== undefined);
+            await deliver(record, G.pasteText(boxText(record), boxPlace(record)), secret);
+          } else {
+            await deliver(record, G.pasteText(boxText(record), boxPlace(record)), false);
+          }
+        }
+        function selectedText(record, range) {
+          let out = "";
+          let secret = false;
+          const done = new Set();
+          const walk = (node) => {
+            for (const child of node.childNodes) {
+              if (!range.intersectsNode(child)) continue;
+              if (child.nodeType === Node.TEXT_NODE) {
+                const start = child === range.startContainer ? range.startOffset : 0;
+                const end = child === range.endContainer ? range.endOffset : child.data.length;
+                out += child.data.slice(start, end);
+              } else if (child.nodeType === Node.ELEMENT_NODE) {
+                const segment = segmentOf.get(child);
+                if (segment !== undefined) {
+                  if (!done.has(segment)) out += segment.text;
+                  done.add(segment);
+                  if (segment.secret !== undefined) secret = true;
+                } else if (isShown(child)) {
+                  if (!record.gen && child.dataset.fill !== undefined)
+                    out += quoted(valueOf(child.dataset.fill, model), child.dataset.q);
+                  else walk(child);
+                }
+              }
+            }
+          };
+          walk(record.code);
+          return { text: out, secret };
+        }
+        function copyByHand(record, event) {
+          const selection = document.getSelection();
+          if (!selection || selection.rangeCount === 0 || !event.clipboardData) return;
+          const range = selection.getRangeAt(0);
+          // A selection beyond the box copies as the browser does it: masks stay masks there.
+          if (!record.pre.contains(range.commonAncestorContainer)) return;
+          flushUpdate();
+          event.preventDefault();
+          if (record.copy.disabled || !model || (record.gen && !record.box)) {
+            event.clipboardData.setData("text/plain", "");
+            say(`Nothing was copied: ${record.place} is locked. Fill in the fields its bar names first.`);
+            return;
+          }
+          const { text, secret } = selectedText(record, range);
+          // A selection from the start of the box gets Copy's empty first line too; a part from further on (a name,
+          // a path) copies as it is.
+          const where = boxText(record).startsWith(text) ? boxPlace(record) : "";
+          event.clipboardData.setData("text/plain", G.pasteText(text, where));
+          say(`Copied the selected part of: ${record.place}, with its real values.`);
+          if (secret) {
+            record.clear.hidden = false;
+            record.note.hidden = false;
+          }
+        }
+        async function clearClipboard(record) {
+          let cleared = false;
+          try {
+            if (navigator.clipboard && window.isSecureContext) {
+              await navigator.clipboard.writeText("");
+              cleared = true;
+            }
+          } catch {
+            cleared = false;
+          }
+          if (!cleared) cleared = copyWithSelection(" ");
+          hideFallback(record);
+          if (cleared) record.clear.hidden = true;
+          say(
+            cleared
+              ? "The clipboard is cleared. Clipboard history (Win+V, clipboard managers) may still hold the value."
+              : "The browser refused to clear the clipboard: copy any other text to replace it.",
+          );
+        }
+
+        // ---- Messages and updates ------------------------------------------------------------------------------------------
+        function renderMessages(m) {
+          for (const input of G.INPUTS) {
+            const node = control(input.id);
+            if (!node) continue;
+            const error = m.check.errors[input.id] ?? "";
+            const warning = m.check.warnings[input.id] ?? "";
+            const errorNode = $("err-" + input.id);
+            const warnNode = $("warn-" + input.id);
+            if (errorNode && errorNode.textContent !== error) errorNode.textContent = error;
+            if (warnNode && warnNode.textContent !== warning) warnNode.textContent = warning;
+            if (error) node.setAttribute("aria-invalid", "true");
+            else node.removeAttribute("aria-invalid");
+          }
+        }
+        let pendingUpdate = 0;
+        function scheduleUpdate() {
+          if (pendingUpdate === 0) pendingUpdate = window.requestAnimationFrame(update);
+        }
+        function flushUpdate() {
+          if (pendingUpdate !== 0) update();
+        }
+        function update() {
+          if (pendingUpdate !== 0) window.cancelAnimationFrame(pendingUpdate);
+          pendingUpdate = 0;
+          model = compute();
+          const m = model;
+          renderMessages(m);
+          for (const node of document.querySelectorAll("[data-fill]")) renderFill(node, m);
+          for (const record of records) {
+            if (record.gen) renderGenerated(record, m);
+            else renderStatic(record, m);
+          }
+        }
+
+        // ---- Events --------------------------------------------------------------------------------------------------------
+        function onFieldEvent(event) {
+          const target = event.target;
+          if (!(target instanceof HTMLElement) || !target.id.startsWith("in-")) return;
+          const id = target.id.slice(3);
+          // The admin's address starts as the Let's Encrypt address and follows it until it is typed itself.
+          if (id === "ADMIN_EMAIL")
+            adminFollows = target.value === "" || target.value === control("ACME_EMAIL").value;
+          if (id === "ACME_EMAIL" && adminFollows) control("ADMIN_EMAIL").value = target.value;
+          if (event.type === "input") scheduleUpdate();
+          else update();
+        }
+        function onClick(event) {
+          const target = event.target instanceof Element ? event.target : null;
+          if (!target) return;
+          const toggle = target.closest("button.show[data-toggle-for]");
+          if (toggle) {
+            const input = $(toggle.dataset.toggleFor);
+            if (!input) return;
+            const show = input.type === "password";
+            input.type = show ? "text" : "password";
+            toggle.setAttribute("aria-pressed", String(show));
+            toggle.textContent = show ? "Hide" : "Show";
+            return;
+          }
+          const unfold = target.closest("button[data-unfold]");
+          if (unfold) {
+            const id = unfold.dataset.unfold;
+            if (state.unfolded.has(id)) state.unfolded.delete(id);
+            else state.unfolded.add(id);
+            update();
+            return;
+          }
+          const link = target.closest("a.field-link[data-field]");
+          if (link) {
+            event.preventDefault();
+            const node = control(link.dataset.field);
+            if (node) node.focus();
+          }
+        }
+        function clearSecrets() {
+          for (const id of SECRET) {
+            const node = control(id);
+            if (node) {
+              node.value = "";
+              node.type = "password";
+            }
+          }
+          for (const button of document.querySelectorAll("button.show[data-toggle-for]")) {
+            button.setAttribute("aria-pressed", "false");
+            button.textContent = "Show";
+          }
+          state.revealed.clear();
+          for (const record of records) hideFallback(record);
+        }
+
+        function start() {
+          for (const input of G.INPUTS) {
+            const node = control(input.id);
+            if (node) node.value = "";
+          }
+          decorateBoxes();
+          document.addEventListener("input", onFieldEvent);
+          document.addEventListener("change", onFieldEvent);
+          document.addEventListener("click", onClick);
+          document.addEventListener("submit", (event) => event.preventDefault());
+          window.addEventListener("pagehide", () => {
+            clearSecrets();
+            update();
+          });
+          update();
+        }
+        start();
+      })();
+    </script>
+  </body>
+</html>

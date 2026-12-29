@@ -7,12 +7,13 @@
 // write files, export and import; no DOM) and #guide-ui (the DOM). This test reads the page as text, runs #guide-logic
 // in node:vm with an empty global object, and checks the page against the repository: pageProblems() gives one
 // { item, message } per problem of the static items S1 to S27 of the X-077 specification (§11.2), each naming its item:
-// the only file of its folder, the head and the Content-Security-Policy of deploy/demo-deployment.html, nothing loaded,
-// nothing stored, no injected code, the links, the controls and the inputs, the fills, the ticks, the env names against
-// deploy/env/*.env.example and the setter's append list, the cited paths and lines, provision-vm.sh's steps and the
-// lockout guard's ADMIN_USER, check-vm.sh's groups, the installed commands and the units, the Caddyfile's six sites,
-// the uptime monitors, the allow-list's SMTP and rclone lines, the code's patterns, the e-mail rule, the secrets, no
-// real-looking value, no Node.js major, test mode and PKFare, the source notes and the shape of every paste block.
+// one of the folder's two files (with X-078's gcp-minimal.html), the head and the Content-Security-Policy of
+// deploy/demo-deployment.html, nothing loaded, nothing stored, no injected code, the links, the controls and the
+// inputs, the fills, the ticks, the env names against deploy/env/*.env.example and the setter's append list, the cited
+// paths and lines, provision-vm.sh's steps and the lockout guard's ADMIN_USER, check-vm.sh's groups, the installed
+// commands and the units, the Caddyfile's six sites, the uptime monitors, the allow-list's SMTP and rclone lines, the
+// code's patterns, the e-mail rule, the secrets, no real-looking value, no Node.js major, test mode and PKFare, the
+// source notes and the shape of every paste block.
 // Then it runs bash (§11.3): the setter alone on rendered copies of the templates, with logging stand-ins first on PATH
 // (as apt-signing-key.test.mjs does for curl); every file-writing box pasted into an interactive bash as one piped
 // stream, and the alert box as a bracketed paste in a pseudo-terminal (util-linux script), each value read back the way
@@ -1093,6 +1094,8 @@ function pageProblems(root, { record } = {}) {
   const allBoxes = [...staticBoxes, ...generated];
 
   check("S1", (problem) => {
+    // The folder holds exactly this page and X-078's minimal toy-VM guide (tools/ci/gcp-minimal.test.mjs tests it).
+    const pages = ["gcp-minimal.html", "index.html"];
     if (root === ROOT) {
       const tracked = execFileSync("git", ["ls-files", "-z", "--", "deploy/gcp-deployment"], {
         cwd: root,
@@ -1102,13 +1105,16 @@ function pageProblems(root, { record } = {}) {
       })
         .split("\0")
         .filter(Boolean);
-      if (!same(tracked, [PAGE])) {
-        problem(`git ls-files deploy/gcp-deployment gives ${JSON.stringify(tracked)}, not only ${PAGE}`);
+      const want = pages.map((name) => `deploy/gcp-deployment/${name}`);
+      if (!same(tracked, want)) {
+        problem(
+          `git ls-files deploy/gcp-deployment gives ${JSON.stringify(tracked)}, not exactly ${JSON.stringify(want)}`,
+        );
       }
     }
     const files = sorted(repo.list("deploy/gcp-deployment"));
-    if (!same(files, ["index.html"])) {
-      problem(`deploy/gcp-deployment holds ${JSON.stringify(files)}, not only index.html`);
+    if (!same(files, pages)) {
+      problem(`deploy/gcp-deployment holds ${JSON.stringify(files)}, not exactly ${JSON.stringify(pages)}`);
     }
   });
 
@@ -2911,7 +2917,7 @@ describe("the Google Cloud deployment guide as it stands", () => {
       .map(format);
   const AC5_S11 = (p) => /STRIPE_|FEATURE_|_LIVE|AIRLINE_CARD_ENABLED|live value/.test(p.message);
 
-  it("[X-077 AC1] is the only file of its folder and works offline: the head and CSP of the demo page, nothing loaded, nothing stored, no injected code, only allowed links, its three scripts (S1-S7)", () => {
+  it("[X-077 AC1] is one of the two files of its folder (with X-078's gcp-minimal.html) and works offline: the head and CSP of the demo page, nothing loaded, nothing stored, no injected code, only allowed links, its three scripts (S1-S7)", () => {
     assert.deepEqual(only(["S1", "S2", "S3", "S4", "S5", "S6", "S7"]), []);
   });
 
@@ -4485,10 +4491,11 @@ const MUTATIONS = [
       /^in-SMTP_PASSWORD is (?:no password control, but the input is secret|a text control, its input a password)$/,
   },
   {
-    what: "a second file deploy/gcp-deployment/notes.txt",
+    what: "a third file deploy/gcp-deployment/notes.txt",
     files: () => ({ "deploy/gcp-deployment/notes.txt": "x\n" }),
     items: ["S1"],
-    message: /^deploy\/gcp-deployment holds \["index\.html","notes\.txt"\], not only index\.html$/,
+    message:
+      /^deploy\/gcp-deployment holds \["gcp-minimal\.html","index\.html","notes\.txt"\], not exactly \["gcp-minimal\.html","index\.html"\]$/,
   },
   {
     what: 'document.body.innerHTML = "" appended to #guide-ui',
