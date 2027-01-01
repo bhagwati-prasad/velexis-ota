@@ -1995,6 +1995,70 @@ describe("Check payable's release path, with the fake source (OBE-170)", () => {
       expect(logged).not.toContain(word);
     }
   });
+
+  // From the review of OBE-170: a write of the order pricing that finds no order row, and a failed read of the
+  // expected debit, were not pinned (a mutation that ignores the first, or drops the second's line, survived).
+  it("[OBE-170 AC1; the review] records nothing when the order row of a balance-paid source cannot take what Check payable priced: the record step's failure path, 504", async () => {
+    const recordOrderPricing = vi.fn((..._args: unknown[]) => Promise.resolve(false));
+    const enqueue = vi.fn((..._args: unknown[]) => Promise.resolve());
+    const h = createOrderHarness([], {
+      recorded: { status: "confirmed", coverage: "none" },
+      staffRecipients: { enqueue },
+      ticketing: BALANCE_PAID,
+      supplierOrders: { recordOrderRef: () => Promise.resolve(true), recordOrderPricing } as never,
+    });
+    Object.assign(h.internals, {
+      pricedOfferRows: { expectedDebitOf: () => Promise.resolve({ amount: "65.42", currency: "USD" }) },
+    });
+    vi.spyOn(h.fake.checkPayable, "check").mockResolvedValueOnce({
+      outcome: "payable",
+      call: null,
+      orderPricing: ORDER_PRICING,
+    });
+    const capture = vi.spyOn(h.internals, "capture").mockResolvedValue(true);
+    const safetyNet = vi.spyOn(h.internals, "queueCaptureSafetyNet").mockResolvedValue(undefined);
+
+    const answer = await h.run();
+
+    expect(recordOrderPricing).toHaveBeenCalledOnce();
+    // The order exists, but nothing is recorded: the pending booking's 504, found again like a lost answer.
+    expect(answer).toMatchObject({ code: "SUPPLIER_TIMEOUT", status: 504 });
+    expect(h.record).not.toHaveBeenCalled();
+    expect(h.updateCheckout).not.toHaveBeenCalled();
+    expect(h.logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({ bookingId: h.booking.id }),
+      "bookings.record_failed",
+    );
+    expect(capture).not.toHaveBeenCalled();
+    expect(safetyNet).not.toHaveBeenCalled();
+    expect(h.gatewayVoid).not.toHaveBeenCalled();
+    expect(h.failBooking).not.toHaveBeenCalled();
+  });
+
+  it("[OBE-170 AC3; the review] logs a failed read of the expected debit by the error's name only, then asks without it", async () => {
+    const h = createOrderHarness([], {
+      ticketing: BALANCE_PAID,
+      supplierOrders: { recordOrderRef: () => Promise.resolve(true) },
+    });
+    Object.assign(h.internals, {
+      pricedOfferRows: {
+        expectedDebitOf: () => Promise.reject(new RangeError("the read of 65.42 USD 4111111111111111")),
+      },
+    });
+    const check = vi.spyOn(h.internals, "checkPayable").mockRejectedValue(new StopAfterRecord("stop"));
+
+    await h.run();
+
+    expect(h.logger.error).toHaveBeenCalledWith(
+      { pricedOfferId: "prc_01JA4H1A3C5E7G9J1L3N5Q7S9U", errorName: "RangeError" },
+      "bookings.expected_debit_not_read",
+    );
+    expect(check.mock.calls[0]?.[2]).toMatchObject({ expectedDebit: undefined });
+    const logged = JSON.stringify([h.logger.warn.mock.calls, h.logger.error.mock.calls]);
+    for (const word of ["65.42", "4111111111111111", "the read of"]) {
+      expect(logged).not.toContain(word);
+    }
+  });
 });
 
 // ---- Request ticketing through the engine (OBE-132) ----------------------------------------------------------------
