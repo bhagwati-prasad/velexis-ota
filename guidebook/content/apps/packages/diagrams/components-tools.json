@@ -2,7 +2,7 @@
   "id": "components-tools",
   "type": "component",
   "title": "Inside the tools (tools/*)",
-  "caption": "Workspace packages: amadeus-stub, pkfare-stub (the PKFare fake, X-058, and the PKFare recorder, X-056), e2e, reference-data. Plain Node folders without package.json: ci, perf, plan-lint, dev.",
+  "caption": "Workspace packages: amadeus-stub, pkfare-stub (the PKFare fake, X-058, with the order side of X-064 and the wallet of X-076, and the PKFare recorder, X-056), e2e, reference-data. Plain Node folders without package.json: ci, perf, plan-lint, dev.",
   "groups": [
     {
       "id": "stub",
@@ -96,7 +96,7 @@
       "group": "pkfare",
       "kind": "api",
       "term": "pkfare-fake",
-      "detail": "Node `http`, 127.0.0.1 only (`PKFARE_STUB_PORT`, default 4950; refused in production). Answers Shopping, PrecisePricing, Penalty and AncillaryPricing (its recorded refusal B069 only, R1) at the paths the files recorded; a test's script (a recorded file, a refusal by code, slow, time-out, drop); its own errors without an `errorCode`; a request log without headers or bodies. Never invents a PKFare answer. Since X-064's order part (2026-12-22) the requests of PKFare's five order operations go to `orders.ts`, the order side: an order store in memory (the fake's own order numbers, status, amounts, a hold on the fake's clock), each answer the recorded file of the operation and of the order's state filled with the order's values, per-order scripts, status changes and counters; WalletBalance (X-076's) and ModifyOrderStatus answer its own `501` `not-served`."
+      "detail": "Node `http`, 127.0.0.1 only (`PKFARE_STUB_PORT`, default 4950; refused in production). Answers Shopping, PrecisePricing, Penalty and AncillaryPricing (its recorded refusal B069 only, R1) at the paths the files recorded; a test's script (a recorded file, a refusal by code, slow, time-out, drop); its own errors without an `errorCode`; a request log without headers or bodies. Never invents a PKFare answer. Since X-064's order part (2026-12-22) the requests of PKFare's five order operations go to `orders.ts`, the order side: an order store in memory (the fake's own order numbers, status, amounts, a hold on the fake's clock), each answer the recorded file of the operation and of the order's state filled with the order's values, per-order scripts, status changes and counters; WalletBalance (X-076's) and ModifyOrderStatus answer its own `501` `not-served`. Since X-076 (2027-01-01) WalletBalance's requests and every pay write of Ticketing go to `wallet.ts`, so only ModifyOrderStatus answers `501` `not-served`."
     },
     {
       "id": "pkset",
@@ -125,7 +125,23 @@
       "label": "fixtures/",
       "group": "pkfare",
       "kind": "db",
-      "detail": "`fixtures/<folder>/<scenario>.json` and `manifest.json` (X-057): the 27 fixtures of the sets of 2026-12-02 and 2026-12-15 (Shopping, PrecisePricing, Penalty, PreciseBooking, OrderPricing, Ticketing, OrderDetail, CancelOrder and ModifyOrderStatus; among the refusals Shopping B009 of 2026-12-02, AncillaryPricing B069 and WalletBalance B207), 13 entries still missing with their reasons; since X-058 the fake serves the files of Shopping, PrecisePricing, Penalty and AncillaryPricing, and since X-064's order part (2026-12-22) those of PreciseBooking, OrderPricing, Ticketing, OrderDetail and CancelOrder, filled with the values of an order of its store; the fixtures, the manifest and the recorder did not change."
+      "detail": "`fixtures/<folder>/<scenario>.json` and `manifest.json` (X-057): the 27 fixtures of the sets of 2026-12-02 and 2026-12-15 (Shopping, PrecisePricing, Penalty, PreciseBooking, OrderPricing, Ticketing, OrderDetail, CancelOrder and ModifyOrderStatus; among the refusals Shopping B009 of 2026-12-02, AncillaryPricing B069 and WalletBalance B207), 13 entries still missing with their reasons; since X-058 the fake serves the files of Shopping, PrecisePricing, Penalty and AncillaryPricing, and since X-064's order part (2026-12-22) those of PreciseBooking, OrderPricing, Ticketing, OrderDetail and CancelOrder, filled with the values of an order of its store; the fixtures, the manifest and the recorder did not change. X-076 (2027-01-01) changed none of them either: the manifest still lists a WalletBalance answer with a balance and the refusal B022 as missing, and the wallet's answers live in `src/documented/`."
+    },
+    {
+      "id": "pkwallet",
+      "label": "wallet.ts, documented.ts",
+      "group": "pkfare",
+      "kind": "lib",
+      "term": "documented-answer",
+      "detail": "Since X-076 (2027-01-01): the fake's wallet, a balance in a currency that a test sets (`setWallet`, the option `wallet`; none by default, nor in `pnpm stub:pkfare` or the e2e stack). WalletBalance answers the recorded B207 while no wallet is set, else the documented answer filled with the wallet; Ticketing's pay write of a `TO_BE_PAID` order debits the answer's `payAmount` once, in whole minor units, or answers the documented B022 on a shorter balance and writes nothing; another currency or an unreadable `payAmount` is `no-fixture`. Counts `reads`, `debits` and `refusals`. `documented.ts` loads `src/documented/` and lets a recording of the same manifest entry win."
+    },
+    {
+      "id": "pkdocumented",
+      "label": "src/documented/",
+      "group": "pkfare",
+      "kind": "db",
+      "term": "documented-answer",
+      "detail": "Since X-076 (2027-01-01): `wallet-balance/main-wallet.json` and `ticketing/balance-not-enough.json` with their `manifest.json` and README, written by hand from PKFare's pages (`WalletBalance.md`, `Ticketing.md`), headers `\"source\": \"documentation\"`, no signature or time, the fake's own values (USD, 2500.75), never a page sample. Each stands for a missing entry of `fixtures/manifest.json` until a recording replaces it; assumed correct by the owner's word of 2026-12-30 and rechecked by the owner before production."
     },
     {
       "id": "pwcfg",
@@ -464,6 +480,24 @@
       "from": "perfnode",
       "to": "apps",
       "label": "HTTP to platform API",
+      "kind": "sync"
+    },
+    {
+      "from": "pkfake",
+      "to": "pkwallet",
+      "label": "WalletBalance, Ticketing's pay (X-076)",
+      "kind": "sync"
+    },
+    {
+      "from": "pkwallet",
+      "to": "pkdocumented",
+      "label": "reads documented files",
+      "kind": "data"
+    },
+    {
+      "from": "pkwallet",
+      "to": "pkset",
+      "label": "recorded B207; a recording wins",
       "kind": "sync"
     }
   ]

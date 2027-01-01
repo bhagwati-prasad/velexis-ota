@@ -2,7 +2,7 @@
   "id": "seq-pkfare-fake-request",
   "type": "sequence",
   "title": "How the PKFare fake answers a request",
-  "caption": "tools/pkfare-stub/src/fake.ts (X-058). The route comes first and the sign before a test's script, so a path no file recorded, or a request without the fake's sign, gets the fake's own error whatever the test scripted. Every answer is a recorded file, a refusal in PKFare's recorded envelope or the fake's own error: never an invented PKFare answer.",
+  "caption": "tools/pkfare-stub/src/fake.ts (X-058). The route comes first and the sign before a test's script, so a path no file recorded, or a request without the fake's sign, gets the fake's own error whatever the test scripted. Every answer is a recorded file, a refusal in PKFare's recorded envelope or the fake's own error: never an invented PKFare answer (since X-076, 2027-01-01, the wallet's answers with a wallet set are files written from PKFare's pages, marked as documentation).",
   "actors": [
     {
       "id": "client",
@@ -42,7 +42,7 @@
       "to": "set",
       "label": "route by the path a recorded file holds (fixture.path)",
       "kind": "call",
-      "note": "No file recorded it (another version's path, /health/ready): 404 unknown-path. An order operation's recorded path: 501 not-served (X-064's). Since X-064's order part (2026-12-22) the paths of PreciseBooking, OrderPricing, Ticketing, OrderDetail and CancelOrder go to the order side (orders.ts): after the same POST, body and sign checks, an order store in memory answers by the order's state with its own per-order scripts and counters (400 no-order-number without an order number, 404 unknown-order for one the store does not hold); WalletBalance's (X-076's) and ModifyOrderStatus's (the sandbox's only) paths still answer 501 not-served."
+      "note": "No file recorded it (another version's path, /health/ready): 404 unknown-path. An order operation's recorded path: 501 not-served (X-064's). Since X-064's order part (2026-12-22) the paths of PreciseBooking, OrderPricing, Ticketing, OrderDetail and CancelOrder go to the order side (orders.ts): after the same POST, body and sign checks, an order store in memory answers by the order's state with its own per-order scripts and counters (400 no-order-number without an order number, 404 unknown-order for one the store does not hold); WalletBalance's (X-076's) and ModifyOrderStatus's (the sandbox's only) paths still answer 501 not-served. Since X-076 (2027-01-01) WalletBalance's path goes to the wallet (wallet.ts), after the same checks: the recorded B207 while no wallet is set, else the documented answer filled with the wallet a test set; only ModifyOrderStatus's path answers 501 not-served."
     },
     {
       "from": "fake",

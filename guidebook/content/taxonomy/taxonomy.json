@@ -973,7 +973,7 @@
             {
               "id": "amadeus-stub-tools",
               "label": "Amadeus stub and PKFare fake",
-              "description": "The local Amadeus double with recorded fixtures, selectable failure scenarios and in-memory orders; the PKFare fake (X-058), which answers from the fixtures recorded in PKFare's sandbox; and the PKFare sandbox recorder (X-056) with the fixture set it recorded (X-057).",
+              "description": "The local Amadeus double with recorded fixtures, selectable failure scenarios and in-memory orders; the PKFare fake (X-058), which answers from the fixtures recorded in PKFare's sandbox and, since X-076 (2027-01-01), the wallet from documented answers written from PKFare's pages; and the PKFare sandbox recorder (X-056) with the fixture set it recorded (X-057).",
               "apps": ["packages", "ota-api"],
               "terms": [
                 "amadeus-stub",
@@ -981,7 +981,8 @@
                 "stub-orders",
                 "fixture-recording",
                 "pkfare-fake",
-                "pkfare-recorder"
+                "pkfare-recorder",
+                "documented-answer"
               ]
             }
           ]

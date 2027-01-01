@@ -680,7 +680,12 @@ rides OBE-170, by the owner's "(a) Ride OBE-170 (Recommended)": OBE-170, the fir
 adds that test, with a derived deadline unless a new recording brings one); OBE-170's Check
 payable and X-076's wallet (2026-12-25: X-076 and everything after it wait for the wallet and B022; if PKFare
 switches the wallet on but B022 cannot be produced, PBE-083, PBE-084, PBE-087 and the five tasks after them start on
-the recorded balance after a new prep of the lead, by the owner's "(a) Balance alone starts (Recommended)"); the
+the recorded balance after a new prep of the lead, by the owner's "(a) Balance alone starts (Recommended)"; 2026-12-30:
+by the owner's word of that day, "Implement the wallet apis and assume them to be correct for now. I'd recheck them after
+I move on to product.", the fake's wallet and B022 are answered from PKFare's pages, not recorded, so X-076 and
+everything after it no longer wait for a recording; 2027-01-01: X-076 merged in wave 99 (beside PBE-083), and OBE-170
+is ready; `@velexis/testing/pkfare` does not pass the
+fake's wallet through yet, which is in OBE-170's Files); the
 PKFare message's points (among them Q10, Q42, Q43 and whether PreciseBooking takes `O` for an identity card of a
 country other than China), drafted and not sent until the owner says so (2026-12-25: the message is recorded as sent by the owner's answer "Sent already"; the day it went is not known).
 

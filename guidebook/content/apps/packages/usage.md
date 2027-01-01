@@ -208,10 +208,13 @@ flow-drive-stub
 
 The [[pkfare-fake]] (`repo:tools/pkfare-stub/README.md`, X-058, merged on 2026-12-15 in wave 86) answers PKFare's
 Shopping, PrecisePricing, Penalty and AncillaryPricing from the fixture set of the next section (and, since X-064's
-order part, 2026-12-22, PKFare's five order operations, below), on `127.0.0.1` only:
+order part, 2026-12-22, PKFare's five order operations, below, and, since X-076, 2027-01-01, WalletBalance and the
+wallet's debit, below), on `127.0.0.1` only:
 for tests, which start it in-process (`createPkfareFake`), and, with `E2E_WITH_OTA=1`, for the end-to-end stack, which
 starts its build on port 4950, takes its own 404 on `/health/ready` as ready and points `PKFARE_BASE_URL_TEST` and
-`_LIVE` of every process at it. It never invents a PKFare answer. It serves each file at the path the file recorded (the
+`_LIVE` of every process at it. It never invents a PKFare answer (since X-076, 2027-01-01, with ADR-0015's exception of
+2026-12-30: the wallet's answers come from files written by hand from PKFare's own pages and marked as documentation,
+"The wallet", below). It serves each file at the path the file recorded (the
 recorder's defaults of 2026-12-15, the manifest's `versionSet`) and holds no path or version table of its own. Which
 version set Velexis builds on was ADR-0030 question 21, (46a): 2026-12-16, the owner answered it with the go for wave
 87, "build on the recorded set", so the fake's set is that set and nothing is recorded again (whether PKFare is asked
@@ -266,7 +269,8 @@ owner's go for wave 88.
 | `/json/precisePricing_V12` (PrecisePricing) | `precise-pricing/success.json` | `order-c` |
 | `/json/penaltyV4` (Penalty) | `penalty/success.json`, with the one Penalty text "Be subjected to airline rules.;" | none |
 | `/json/ancillaryPricingV7` (AncillaryPricing) | `ancillary-pricing/ancillary-offline.json`: the recorded refusal B069 "AncillaryPricing is offline-1", HTTP 200 (PKF-126) | none |
-| The recorded paths of PreciseBooking, OrderPricing, OrderDetail, CancelOrder, Ticketing, WalletBalance and ModifyOrderStatus | `501` `not-served`, naming the operation: the order operations are X-064's (2026-12-22: since X-064's order part PreciseBooking, OrderPricing, Ticketing, OrderDetail and CancelOrder are the order side's, below; WalletBalance, the wallet's and X-076's, and ModifyOrderStatus, which works in PKFare's sandbox only, still answer `501` `not-served`, naming the operation and why) | none |
+| `/json/walletBalance` (WalletBalance, since X-076, 2027-01-01) | With no wallet set (the default, `pnpm stub:pkfare`'s and the end-to-end stack's): the recorded refusal B207 "PKFARE wallet not activated", `wallet-balance/wallet-not-activated.json`, HTTP 200 (PKF-059) | A wallet that the test sets (the option `wallet`, `fake.setWallet`): the documented `wallet-balance/main-wallet.json` of `src/documented/`, filled with it; a script by `fake.scriptWallet` |
+| The recorded paths of PreciseBooking, OrderPricing, OrderDetail, CancelOrder, Ticketing, WalletBalance and ModifyOrderStatus | `501` `not-served`, naming the operation: the order operations are X-064's (2026-12-22: since X-064's order part PreciseBooking, OrderPricing, Ticketing, OrderDetail and CancelOrder are the order side's, below; WalletBalance, the wallet's and X-076's, and ModifyOrderStatus, which works in PKFare's sandbox only, still answer `501` `not-served`, naming the operation and why; 2027-01-01: since X-076 WalletBalance is the wallet's, the row above, and only ModifyOrderStatus answers `501` `not-served`, its message naming WalletBalance (X-076) among the operations the fake answers) | none |
 | Any other path (another version's, such as `/json/shoppingV4`, or `/health/ready`) | `404` `unknown-path`, naming the path and the paths served | none |
 
 **What it builds without (R1).** PKFare's sandbox refused every AncillaryPricing call with B069 on 2026-12-15, and the
@@ -282,7 +286,8 @@ kept").
 
 **A test's script** (`fake.script(operation, script, { times })`, for the four operations; `times` plays it for that
 many requests, else until `clearScripts`). A request that the fake refuses first (a wrong path, method, body or `sign`)
-uses up no script. Since X-064 the order operations have their own scripts (below), and `script()` refuses them.
+uses up no script. Since X-064 the order operations have their own scripts (below), and `script()` refuses them. Since
+X-076 (2027-01-01) WalletBalance's is `fake.scriptWallet(script, { times })`, with the same kinds (below).
 
 | Script | What the fake does |
 |---|---|
@@ -301,7 +306,8 @@ Since X-064 `no-fixture` also answers an order operation when the set holds no a
 the gap), and two errors are new: `400` `no-order-number` (an order operation's request without its order number) and
 `404` `unknown-order` (a number that names no order of the fake's store).
 
-**The order side (X-064, merged on 2026-12-22 in wave 92; the wallet part is X-076).** `repo:tools/pkfare-stub/src/orders.ts`
+**The order side (X-064, merged on 2026-12-22 in wave 92; the wallet part is X-076, merged on 2027-01-01 in wave 99,
+below).** `repo:tools/pkfare-stub/src/orders.ts`
 keeps an order store in memory and answers PKFare's five order operations at their recorded paths: PreciseBooking
 `/json/preciseBooking_V8`, OrderPricing `/json/orderPricingV6`, Ticketing `/json/ticketing`, OrderDetail
 `/json/orderDetail/v14` and CancelOrder `/json/cancel`, each after the checks of the four operations above, each answer
@@ -311,7 +317,8 @@ takes it for a card number; a sequence per fake, never reused), the recorded ans
 and a hold end on the fake's clock (two hours by default, `orderHoldMs`; how long PKFare holds an unpaid order is
 assumed, PKF-044), after which the fake does nothing by itself. OrderPricing, Ticketing, OrderDetail and CancelOrder
 answer by the order's state: Ticketing pays an unpaid order without a balance, as the sandbox did while WalletBalance
-answered B207, and a paid one gets the recorded B001 where PKFare's pages give B024; CancelOrder cancels an unpaid order
+answered B207 (since X-076, 2027-01-01, so while no wallet is set; with a wallet set it pays only when the wallet covers
+the answer's `payAmount`, which it debits, and a shorter balance gets the documented B022, below), and a paid one gets the recorded B001 where PKFare's pages give B024; CancelOrder cancels an unpaid order
 and answers the recorded B042 for a paid one and B041 for a cancelled one; a state the set holds no answer for gets
 `no-fixture`. The fake writes the order's number, status, amounts, hold end (`lastTktTime`) and paid time over the
 recorded ones and keeps every other member as recorded and scrubbed; the recorded order numbers stay in the fixtures, so
@@ -330,7 +337,49 @@ the targets `issued-without-tickets` and `rejected`, the two errors and the coun
 made after the owner's go for wave 92 and named in the wave's report, where the owner may change it. 2026-12-23:
 accepted with the owner's go for wave 93.
 
-**What it never does.** It never invents a PKFare answer or a success and never calls PKFare. It never binds an
+**The wallet (X-076, merged on 2027-01-01 in wave 99).** `repo:tools/pkfare-stub/src/wallet.ts` (plan key BM7-02's
+wallet part) gives the fake a balance, in a currency, that a test sets (the option `wallet` of `createPkfareFake`, or
+`fake.setWallet({ currency, available })`; `fake.clearWallet()`, `fake.wallet()`, `fake.walletCounts()` with `reads`,
+`debits` and `refusals`, `fake.resetWallet()` and `fake.scriptWallet`), answers WalletBalance at its recorded path
+`/json/walletBalance` and decides every pay write of Ticketing. With no wallet set (the default, and the
+stack's and `pnpm stub:pkfare`'s, which have no option for one) WalletBalance answers the recorded B207 and
+Ticketing pays without a balance, as before. With a wallet set, WalletBalance answers `wallet-balance/main-wallet.json`
+of `src/documented/` (`repo:tools/pkfare-stub/src/documented/README.md`) filled with it (its currency; `availableBalance`,
+`withdrawableBalance` and `cashBalance` the balance; the credit, temporary credit and deposit balances 0), and Ticketing
+of a `TO_BE_PAID` order debits the answer's `payAmount`, once per order and in whole minor units (`WALLET_DECIMALS`, 2),
+when the wallet covers it (an equal balance pays and leaves `"0.00"`); a shorter balance gets the documented
+`ticketing/balance-not-enough.json`, `{ "errorCode": "B022", "errorMsg": "Ticketing failed" }` with HTTP 200, and the
+order stays `TO_BE_PAID` with the balance unchanged; an order in another currency, or a `payAmount` it cannot read, gets
+the fake's `no-fixture`, naming the gap. Every path that pays asks the wallet (the default answer, a slow one, a
+scripted recorded success and a lost answer with `afterWrite`) and never twice for one order; a refusal scripted by
+code, B022 included, keeps X-064's envelope and debits nothing. Every WalletBalance request that passes the checks
+counts one read; the request log names the outcome `documented` for an answer of `src/documented/` and keeps no body,
+so never a balance. The two documented files are written by hand from PKFare's own pages (`WalletBalance.md` and
+`Ticketing.md` of `docs/pkfare/`, whose lines each file's `doc` names), because PKFare's sandbox answered WalletBalance
+with B207 only (PKF-059) and never met B022 (PKF-058, PKF-127): their header says `"source": "documentation"`, never
+`"recorded"`, so the recorded loader refuses them, they carry no `signature` or `durationMs`, and their bodies hold
+only members the page names, with the page's stated values or the fake's own (USD, 2500.75), never a page sample. Each
+stands for an entry that the recorded set's manifest keeps missing ("WalletBalance", "refusal B022"); once a recording
+of that entry exists the fake answers the recording, and `test/documented.test.ts` fails, naming the documented file,
+until the lead's records step removes it. They are assumed correct by the owner's word of 2026-12-30 ("Implement the
+wallet apis and assume them to be correct for now. I'd recheck them after I move on to product."), with the fake's
+assumptions where the pages are silent (gaps G4, G5, G16, G20, G22 and G23 of the folder's README, among them that
+`availableBalance` alone covers an order and is debited, the debit is `payAmount`, an equal balance pays, after B022 the order stays
+unpaid), and the owner rechecks them before production: PKF-017 and PKF-060 are "assumed; money path" and block going
+live, and PKF-061 and the questions Q17, Q24, Q25, Q51 and Q53 are in that recheck. By the owner's answer of 2027-01-01,
+"Yes, same as the wallet (Recommended)", OBE-180 adds an AncillaryPricing answer with extras to the same folder, marked
+the same way; none is there yet. `repo:tools/pkfare-stub/test/wallet.test.ts` (21 tests) and
+`repo:tools/pkfare-stub/test/documented.test.ts` (13) prove it, reading only the package's own files; two pinned
+expectations changed by design, `fake.test.ts`'s WalletBalance row of the `501` table, now its own case expecting the
+recorded B207, and `cli.test.ts`'s listening line, which gains `wallet WalletBalance /json/walletBalance`.
+`@velexis/testing/pkfare` does not pass the wallet's methods through yet (OBE-170's Files). Proposed (lead), made after
+the owner's word of 2026-12-30 and named in the wave's report, where the owner may change it: the folder
+`src/documented/`, its files, manifest and markings; the names; the recorded B207 while no wallet is set; the balances
+filled and the one debited; the debit of `payAmount`; that an equal balance pays; that another currency is a gap; the
+debit rules; the two decimals; and the messages that name WalletBalance. The word accepts no proposal.
+
+**What it never does.** It never invents a PKFare answer or a success and never calls PKFare (since X-076 the wallet's
+answers are written from PKFare's pages, above, not invented). It never binds an
 address but `127.0.0.1`, and `pnpm stub:pkfare` refuses to start with `APP_ENV` or `NODE_ENV` `production`, so it
 never runs on the VM. It does not answer Signature V2
 (not built), and it answers a wrong `sign` with its own 401, never PKFare's B003 (no fact gives PKFare's answer to a
@@ -374,7 +423,9 @@ credentials, use them and run PKFare record.", the lead ran the recorder again, 
 PreciseBooking, OrderPricing, Ticketing (two orders paid while WalletBalance still answered B207), OrderDetail in
 TO_BE_PAID, ISS_PRC, ISSED and CNCL, CancelOrder and ModifyOrderStatus, with the refusals B069 (AncillaryPricing is
 offline; PKFare's page says to contact PKFare to enable it), B011, B001, B041, B042 and B207. The manifest names 13
-entries still missing, each with its reason: a WalletBalance answer with a balance and the refusal B022 (the wallet),
+entries still missing, each with its reason: a WalletBalance answer with a balance and the refusal B022 (the wallet;
+2027-01-01: still missing in the recorded set, where nothing changed, while since X-076 the fake answers both from the
+documented files of `src/documented/`, each standing for its missing entry until a recording replaces it),
 an AncillaryPricing answer, B024 (PKFare answered B001), the OrderDetail states not reached, notifications and the
 statement sample. The facts file cites each fixture in the rows it shows (rows
 PKF-126 to PKF-132 are new), and OBE-108 added the run to section 14: the times of 72 successful calls, the limits met
@@ -474,11 +525,29 @@ reminder (header "Reminder") "(c) I follow up myself": as of 2026-12-26 PKFare h
 said, and the owner follows PKFare up another way; no reminder is drafted. 2026-12-27: to the lead's question whether PKFare had answered the message (header "PKFare reply") the owner chose "Not yet": as of 2026-12-27 PKFare has not answered, as far as the owner said; the owner's "(c) I follow up myself" of 2026-12-26 stands, and no reminder is drafted. In the second dialog of 2026-12-27 (answered at about 08:54 UTC) the owner chose "Not yet" again (header "PKFare reply"): PKFare has still not answered, as far as the owner said; "(c) I follow up myself" stands, and no reminder is drafted. If PKFare switches the wallet on but
 B022 cannot be produced, PBE-083, PBE-084, PBE-087 and the five tasks after them (8 tasks) start on the recorded
 balance after a new prep of the lead, and X-076 and everything after it wait for B022 (the owner's "(a) Balance alone
-starts (Recommended)", header "No B022").
+starts (Recommended)", header "No B022"). 2026-12-30: outside a dialog of the lead's questions the owner wrote "The
+PKFare wallet doesn't work in sandbox environment. Implement the wallet apis and assume them to be correct for now. I'd
+recheck them after I move on to product. Continue the waves which were blocked by PKFare wallet functionality." and,
+later that day, "ok, continue with wave 99.". As the lead reads it, Proposed (lead), made after the owner's word of
+2026-12-30 and named in the wave's report, where the owner may change it: "product" is production; "the wallet apis"
+are WalletBalance and Ticketing's refusal B022 for a short balance, which the fake now answers from files written from
+PKFare's own pages and marked as documentation, assumed correct until a recording replaces them (ADR-0015's exception of
+2026-12-30; the fake's wallet, above); the word is the input that the go for wave 96 of 2026-12-27 ("Go when an input arrives
+(Recommended)") waits for, and "Continue the waves" carries it to the waves that the wallet held, from wave 99, the owner's name for the first of them; and "I
+record it myself" stays who records, now as the owner's recheck before production. So "X-076 and everything after it
+wait for the wallet and B022" and the start on the recorded balance alone no longer hold for the build. 2027-01-01: to
+the lead's questions the owner chose "Run the rest, wallet waits (Recommended)" (header "Pilot": the pilot runs
+everything else, and its PKFare bookings paid from the wallet wait until PKFare's sandbox wallet works or production is
+set up) and "Yes, same as the wallet (Recommended)" (header "Bags, seats": OBE-180 joins the waves, its AncillaryPricing
+answer with extras marked as documentation until a recording replaces it, in wave 100). Wave 99 then merged X-076
+(`06558f03`, the fake's wallet) and PBE-083 (`b26c6f80`, the platform's PKFare balance gateway, one WalletBalance read,
+[[app:platform-api]]), both done, and OBE-170, PBE-084 and OBE-180 are ready. The word accepts no proposal. PKFare's
+answer to the message, whether and when PKFare activates the wallet or AncillaryPricing, and what PKFare does with an
+order after B022 stay open, and PKFare's sandbox still answers WalletBalance with B207.
 
 | What to try | Command | What should happen |
 |---|---|---|
-| The tests | `pnpm --filter @velexis/pkfare-stub test` | 7 files, 83 tests: the recorder against a server of the test on `127.0.0.1`, with made-up ids and keys, the scrubber, the fixture checks and, since X-058, the fake; no real call. Since X-064's order part (2026-12-22) 8 files and 103 tests, with the order side's `orders.test.ts`. Since FIX-W87-TURBO-INPUTS (2026-12-16) `repo:turbo.json` lists the files outside the package that they read as inputs of `@velexis/pkfare-stub#test` (the facts file, the root `package.json` and `.env.example`, the Amadeus scrubber, and every app's `package.json` and sources), so `pnpm test` re-runs them after such a change instead of replaying a cached pass |
+| The tests | `pnpm --filter @velexis/pkfare-stub test` | 7 files, 83 tests: the recorder against a server of the test on `127.0.0.1`, with made-up ids and keys, the scrubber, the fixture checks and, since X-058, the fake; no real call. Since X-064's order part (2026-12-22) 8 files and 103 tests, with the order side's `orders.test.ts`. Since X-076 (2027-01-01) 10 files and 138 tests, with the wallet's `wallet.test.ts` and the documented answers' `documented.test.ts`, which read only the package's own files. Since FIX-W87-TURBO-INPUTS (2026-12-16) `repo:turbo.json` lists the files outside the package that they read as inputs of `@velexis/pkfare-stub#test` (the facts file, the root `package.json` and `.env.example`, the Amadeus scrubber, and every app's `package.json` and sources), so `pnpm test` re-runs them after such a change instead of replaying a cached pass |
 | The fixture checks | `pnpm --filter @velexis/pkfare-stub test fixtures-scan manifest` | No unscrubbed value in any fixture; every file has a manifest entry and a fact that cites it |
 | Without credentials | `pnpm pkfare:record WalletBalance` | Exit 1, naming every missing `PKFARE_RECORD_*` variable and never a value |
 | In CI | `CI=1 pnpm pkfare:record WalletBalance` | Refused at once (also when `APP_ENV` or `NODE_ENV` is `production`) |

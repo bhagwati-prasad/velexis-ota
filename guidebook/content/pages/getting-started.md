@@ -186,14 +186,19 @@ of 2026-12-15 and one refusal kept from 2026-12-02, with their manifest), at the
 never invents a PKFare answer. Since X-064's order part (2026-12-22, wave 92) it also answers PKFare's five order
 operations, PreciseBooking, OrderPricing, Ticketing, OrderDetail and CancelOrder, from an order store in memory: each
 answer is the recorded file of its operation and of the order's state, filled with the fake's own order number, status,
-amounts and times.
+amounts and times. Since X-076 (2027-01-01, wave 99) it also has a wallet: by the owner's word of 2026-12-30 ("Implement
+the wallet apis and assume them to be correct for now. I'd recheck them after I move on to product."), WalletBalance with
+a balance and Ticketing's refusal B022 for a short balance are answered from files written by hand from PKFare's own
+pages and marked `"source": "documentation"` (`repo:tools/pkfare-stub/src/documented/README.md`; ADR-0015's exception
+of 2026-12-30), assumed correct until a recording replaces them and rechecked by the owner before production. Only a
+test sets a wallet: `pnpm stub:pkfare` and the end-to-end stack start without one.
 
 | Behaviour | Value |
 |---|---|
 | Every search, pricing and fare-rules request | Its recorded answer, whatever was asked: the fake reads nothing of the body but its `authentication` object (the partner id and the `sign`) |
 | AncillaryPricing (extras) | Only the sandbox's recorded refusal B069 "AncillaryPricing is offline-1": no answer with extras is recorded yet (R1) |
 | Signature | The legacy `sign` of the package's synthetic partner id and key (`FAKE_PARTNER_ID`, `FAKE_PARTNER_KEY`; no PKFare values); a missing or wrong one gets the fake's own `401` |
-| The order operations (PreciseBooking, OrderPricing, OrderDetail, CancelOrder, Ticketing, WalletBalance, ModifyOrderStatus) | `501` `not-served`: they are X-064's. Since X-064's order part (2026-12-22): PreciseBooking books an order in the fake's store (status `TO_BE_PAID`, a hold of two hours by default on the fake's clock), and OrderPricing, Ticketing, OrderDetail and CancelOrder answer by the order's state, Ticketing paying it without a balance; a state no recording shows gets the fake's `no-fixture`, naming the gap; an order operation without its order number `400` `no-order-number`, with an unknown one `404` `unknown-order`; WalletBalance (X-076's, the wallet) and ModifyOrderStatus (the sandbox's only) stay `501` `not-served` |
+| The order operations (PreciseBooking, OrderPricing, OrderDetail, CancelOrder, Ticketing, WalletBalance, ModifyOrderStatus) | `501` `not-served`: they are X-064's. Since X-064's order part (2026-12-22): PreciseBooking books an order in the fake's store (status `TO_BE_PAID`, a hold of two hours by default on the fake's clock), and OrderPricing, Ticketing, OrderDetail and CancelOrder answer by the order's state, Ticketing paying it without a balance; a state no recording shows gets the fake's `no-fixture`, naming the gap; an order operation without its order number `400` `no-order-number`, with an unknown one `404` `unknown-order`; WalletBalance (X-076's, the wallet) and ModifyOrderStatus (the sandbox's only) stay `501` `not-served`. Since X-076 (2027-01-01) only ModifyOrderStatus does: WalletBalance answers, with no wallet set (as under `pnpm stub:pkfare`), PKFare's recorded refusal B207 "PKFARE wallet not activated" and Ticketing pays without a balance; with a wallet that a test sets, the documented balance, Ticketing debits its `payAmount`, and a shorter balance gets the documented B022 with the order left unpaid |
 | Another path or version | `404` `unknown-path`, naming the path and the paths it serves |
 | Scripted refusals, slow answers, time-outs, dropped connections | For tests that start it in-process (`createPkfareFake`), on a clock they move; since X-064 also an order's scripts (`scriptBooking`, `scriptOrder`, a lost answer before or after the fake's write), status changes (`changeOrderStatus`), the end of its hold (`setOrderHoldEnd`) and its counters (`orderCounts`) |
 
