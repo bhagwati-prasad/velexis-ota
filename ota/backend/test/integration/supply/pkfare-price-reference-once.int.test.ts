@@ -19,7 +19,11 @@
 // A reference that is used, expired or without a validity is never sent (recordSending's consume answers `false`):
 // booking-orchestrator.service.test.ts proves it, since no answer of the API can make the re-priced reference used or
 // expired before the order (no answer is derived here). Until OBE-170 every created order ends pending (`504`, the hold
-// kept): the PKFare adapter has no Check payable (point 3 (h) of the go note).
+// kept): the PKFare adapter has no Check payable (point 3 (h) of the go note). 2027-01-01 (OBE-170): Check payable sends
+// OrderPricing and WalletBalance after PreciseBooking, and with no wallet set the fake answers PKFare's recorded B207,
+// which Check payable reads as `unknown`, so every created order still ends pending; PreciseBooking's call-log row is
+// read by its operation, and the fake starts at the system time (the API's clock), so the order's two-hour hold is open
+// when Check payable asks.
 //
 // The rows and the API's set-up are those of pkfare-one-order-per-checkout.int.test.ts (see its header), copied here
 // because the helpers are outside the block's Files. The scripted refusals and the second recorded pricing are named so.
@@ -368,7 +372,7 @@ beforeAll(async () => {
     await seedDefaultMarkupRule(trx);
     await trx.updateTable("storefront_settings").set({ ops_alert_email: OPS_EMAIL }).execute();
   });
-  fake = await startPkfareFake({ clock: new ManualClock(new Date("2027-01-01T00:00:00Z")) });
+  fake = await startPkfareFake({ clock: new ManualClock(new Date()) });
   api = await startApi();
 }, OPENAPI_SETUP_TIMEOUT_MS);
 
@@ -447,11 +451,14 @@ describe("every completion prices again and consumes the new reference once (OBE
 
     const bookingId = expectPending(await complete(paid.checkoutId));
 
-    // The re-price first (PrecisePricing and its fare rules), then one PreciseBooking.
+    // The re-price first (PrecisePricing and its fare rules), then one PreciseBooking, then Check payable's OrderPricing
+    // and WalletBalance (OBE-170).
     expect(fake.requests().map((entry) => entry.operation)).toEqual([
       "PrecisePricing",
       "Penalty",
       "PreciseBooking",
+      "OrderPricing",
+      "WalletBalance",
     ]);
     const booking = await bookingRow(bookingId);
     expect(booking.priced_offer_id).not.toBe(paid.pricedOfferId);
@@ -462,7 +469,15 @@ describe("every completion prices again and consumes the new reference once (OBE
     expect(consumedAt).toEqual(expect.any(Date));
     expect(consumedAt!.getTime()).toBeLessThan(repriced.supplier_valid_until!.getTime());
     const calls = await callsOf(bookingId);
-    const sent = calls.at(-1);
+    // OBE-170: PreciseBooking's row is read by its operation (Check payable's rows follow it).
+    expect(calls.map((call) => call.supplier_operation)).toEqual([
+      "PrecisePricing",
+      "Penalty",
+      "PreciseBooking",
+      "OrderPricing",
+      "WalletBalance",
+    ]);
+    const sent = calls.find((call) => call.supplier_operation === "PreciseBooking");
     expect(sent?.supplier_operation).toBe("PreciseBooking");
     expect(consumedAt!.getTime()).toBeLessThanOrEqual(sent!.created_at.getTime());
     // The PreciseBooking carries the re-priced offer's reference, as its stored answer holds it.
@@ -496,12 +511,15 @@ describe("every completion prices again and consumes the new reference once (OBE
     for (const [index, reference] of references.entries()) {
       const row = await pricedRow(reference);
       expect(row.parent_priced_offer_id).toBe([a, b][index]?.pricedOfferId);
-      // Each booking's own PrecisePricing came before its one PreciseBooking, which sent its own re-priced reference.
+      // Each booking's own PrecisePricing came before its one PreciseBooking, which sent its own re-priced reference;
+      // then Check payable's OrderPricing and WalletBalance (OBE-170).
       const calls = await callsOf(bookingIds[index] ?? "");
       expect(calls.map((call) => call.supplier_operation)).toEqual([
         "PrecisePricing",
         "Penalty",
         "PreciseBooking",
+        "OrderPricing",
+        "WalletBalance",
       ]);
       expect(sentSolutionIdOf(calls[2]?.request_body)).toBe(storedSolutionOf(row.response)["solutionId"]);
     }
@@ -569,7 +587,15 @@ describe("every completion prices again and consumes the new reference once (OBE
       solution["adtTax"],
     ]);
     const calls = await callsOf(bookingId);
-    expect(calls.at(-1)?.request_body).toMatchObject({
+    // OBE-170: PreciseBooking's row is read by its operation (Check payable's rows follow it).
+    expect(calls.map((call) => call.supplier_operation)).toEqual([
+      "PrecisePricing",
+      "Penalty",
+      "PreciseBooking",
+      "OrderPricing",
+      "WalletBalance",
+    ]);
+    expect(calls.find((call) => call.supplier_operation === "PreciseBooking")?.request_body).toMatchObject({
       booking: { solution: { adtFare: solution["adtFare"], adtTax: solution["adtTax"] } },
     });
     expect(await consumedIds()).toContain(repriced.id);

@@ -19,6 +19,13 @@
 //     Flight Order Issue leaves; no confirmation (no `booking.confirmed` e-mail, no `booking.created` event); one staff
 //     alert (`staff.manual_review`, kind `order_not_payable`) in the outbox in neutral words, and the staff-only event
 //     `booking.order_not_payable`. A same-key retry answers the same `504`, replayed.
+//     2027-01-01 (OBE-170; plan §4.9, "Check payable refused, or the capture deadline passed: the order is released
+//     and the card hold is voided"): `unknown` keeps that path; `refused`, `higher_amount` and `balance_short` release
+//     the order instead, their case changed by design (the block's step 6; AGENTS.md §7): one Flight Order Management
+//     DELETE of the created order after Flight Create Orders, one Stripe `/cancel` and no capture, the booking
+//     `failed`, the payment `canceled`, the checkout `open`, no staff alert and no confirmation, and the answer
+//     `502 SUPPLIER_ERROR` in neutral words; a same-key retry answers `402 PAYMENT_REQUIRED` (the payment is canceled,
+//     as after a rejected order) and sends nothing more.
 //
 // The platform rows are written through X-075's builders (test/builders/platform-rows.ts; the lead's ruling S18).
 // Proposed (lead), made after the owner's go for wave 82 and named in the wave's report, where the owner may change it:
@@ -372,7 +379,7 @@ beforeAll(async () => {
   preloadOpenApiDocument();
   // The response validators of these operations compile on their first check: here, with every status checked below.
   const checker = responseChecker("ota");
-  for (const status of [201, 504]) {
+  for (const status of [201, 402, 502, 504]) {
     checker.check("completeCheckout", { status, body: {} });
   }
   [db, redis, keys, stripe] = await Promise.all([
@@ -582,11 +589,69 @@ describe("an outcome of Check payable other than payable, in a completion on the
     await expectPendingForStaff("unknown");
   });
 
-  // Until OBE-170's release path (step 4; the note of 2026-11-25, accepted with the owner's go for wave 82).
+  // OBE-170's release path (plan §4.9), changed by design from the path of unknown that this case pinned until OBE-170
+  // (the block's step 6; AGENTS.md §7).
   it.each(["refused", "higher_amount", "balance_short"] as const)(
-    "captures, voids and confirms nothing for %s: it takes the path of unknown until OBE-170 [OBE-142 AC]",
+    "releases the order for %s: one DELETE of the created order, the hold voided, the booking failed, 502 [OBE-142 AC; OBE-170 AC2]",
     async (outcome) => {
-      await expectPendingForStaff(outcome);
+      await expectReleased(outcome);
     },
   );
 });
+
+/**
+ * A completion whose Check payable answers `outcome`, one of the three refusals (the engine's answer, spied; OBE-170):
+ * the order released through the Amadeus adapter's Cancel or release (a DELETE of the created order), the hold voided,
+ * the booking failed with the check's code, no staff alert and no confirmation, and `502 SUPPLIER_ERROR` in neutral
+ * words; a same-key retry answers `402 PAYMENT_REQUIRED` and sends nothing more.
+ */
+async function expectReleased(outcome: "refused" | "higher_amount" | "balance_short"): Promise<void> {
+  const answer: CheckPayableCallResult = { outcome, error: new AppError("SUPPLIER_REJECTED"), call: null };
+  const checked = vi.spyOn(SupplyEngine.prototype, "checkPayable").mockResolvedValueOnce(answer);
+  const { checkout, payment } = await paidCheckout();
+  stub.clearRequests();
+  stripe.reset();
+  const key = idempotencyKey();
+
+  const res = await complete(checkout.id, key);
+
+  expect(res.status, outcome).toBe(502);
+  expectResponseToMatch("completeCheckout", res);
+  const error = (res.body as ErrorBody).error;
+  expect(error.code, outcome).toBe("SUPPLIER_ERROR");
+  expect(JSON.stringify(res.body), outcome).not.toMatch(/refused|higher|balance|short|amadeus/i);
+  expect(checked, outcome).toHaveBeenCalledOnce();
+  // The order was created, then released: one DELETE of it, and no Flight Order Issue.
+  expect(
+    amadeusRequests().map(({ method, path }) => `${method} ${path}`),
+    outcome,
+  ).toEqual(["POST /v1/booking/flight-orders", "DELETE /v1/booking/flight-orders/<order-1>"]);
+  const bookingId = String((await paymentRow(payment.id)).booking_id);
+  expect(await bookingRow(bookingId), outcome).toMatchObject({
+    status: "failed",
+    checkout_id: null,
+    supplier_order_ref: null,
+    paid: "0.00",
+  });
+  // The hold voided at Stripe, nothing captured; the checkout open again.
+  expect(stripePosts("/capture"), outcome).toHaveLength(0);
+  expect(stripePosts("/cancel"), outcome).toHaveLength(1);
+  expect(stripe.intents.get(payment.providerPaymentId ?? "")?.status, outcome).toBe("canceled");
+  expect(await paymentRow(payment.id), outcome).toMatchObject({ status: "canceled", captured: "0.00" });
+  expect(await checkoutStatus(checkout.id), outcome).toBe("open");
+  // No confirmation and no staff alert; the booking's events end with its failure.
+  expect(await notificationsOf(bookingId), outcome).toEqual([]);
+  const events = await eventsOf(bookingId);
+  expect(
+    events.map((event) => event.type),
+    outcome,
+  ).toEqual(["booking.create_order_started", "booking.failed"]);
+
+  // The same key sends nothing more: the payment is canceled.
+  const replay = await complete(checkout.id, key);
+  expect(replay.status, outcome).toBe(402);
+  expectResponseToMatch("completeCheckout", replay);
+  expect((replay.body as ErrorBody).error.code, outcome).toBe("PAYMENT_REQUIRED");
+  expect(amadeusRequests(), outcome).toHaveLength(2);
+  expect(stripePosts("/cancel"), outcome).toHaveLength(1);
+}

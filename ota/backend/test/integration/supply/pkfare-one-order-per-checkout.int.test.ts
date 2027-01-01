@@ -5,6 +5,9 @@
 //     PreciseBooking left, one PreciseBooking at the fake, the fake's order number on the row; until OBE-170 the order is
 //     not confirmed as payable (the PKFare adapter has no Check payable: point 3 (h) of the block's go note), so the
 //     answer is the pending booking's `504 SUPPLIER_TIMEOUT` with the card hold kept and nothing captured or voided;
+//     2027-01-01 (OBE-170): Check payable sends OrderPricing and WalletBalance, and with no wallet set the fake answers
+//     PKFare's recorded B207, which Check payable reads as `unknown`, so the answer stays that `504`; the fake now starts
+//     at the system time (the API's clock), so the order's two-hour hold is open when Check payable asks;
 //   - two tabs (two completions at once, two idempotency keys), two keys one after the other and the same key again:
 //     one booking, one PreciseBooking;
 //   - a lost answer, before the fake's write (the connection dropped as the request is read) and after it (the order
@@ -399,7 +402,7 @@ beforeAll(async () => {
     await seedDefaultMarkupRule(trx);
     await trx.updateTable("storefront_settings").set({ ops_alert_email: OPS_EMAIL }).execute();
   });
-  fake = await startPkfareFake({ clock: new ManualClock(new Date("2027-01-01T00:00:00Z")) });
+  fake = await startPkfareFake({ clock: new ManualClock(new Date()) });
   api = await startApi();
 }, OPENAPI_SETUP_TIMEOUT_MS);
 
@@ -448,15 +451,19 @@ describe("one PKFare order per checkout (OBE-169 steps 3 to 6)", () => {
       order_write_ahead_at: expect.any(Date),
     });
     expect(await ordersOf(bookingId)).toHaveLength(1);
-    // The call log: the re-price (PrecisePricing, Penalty), then PreciseBooking, each once, all naming the booking.
+    // The call log: the re-price (PrecisePricing, Penalty), then PreciseBooking, then Check payable's OrderPricing and
+    // WalletBalance (OBE-170), each once, all naming the booking.
     const calls = await callsOf(bookingId);
     expect(calls.map((call) => call.supplier_operation)).toEqual([
       "PrecisePricing",
       "Penalty",
       "PreciseBooking",
+      "OrderPricing",
+      "WalletBalance",
     ]);
     expect(calls[2]?.response_body).toMatchObject({ errorCode: "0", data: { orderNum: order?.orderNum } });
     // Until OBE-170 (no Check payable): pending, its hold kept, nothing captured or voided, no reconciliation window.
+    // 2027-01-01 (OBE-170): the same, as Check payable reads the fake's B207 (no wallet set) as `unknown`.
     expect(await bookingsOf(checkoutId)).toEqual([
       expect.objectContaining({ id: bookingId, status: "pending", reconcile_until: null }),
     ]);

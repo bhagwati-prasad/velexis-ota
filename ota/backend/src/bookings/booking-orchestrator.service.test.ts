@@ -1713,11 +1713,52 @@ describe("Check payable through the engine, with the fake source (OBE-142)", () 
     await expectPendingForStaff("unknown", new AppError("SUPPLIER_TIMEOUT"));
   });
 
-  // Until OBE-170's release path (step 4; the note of 2026-11-25, accepted with the owner's go for wave 82).
+  // OBE-170's release path (plan §4.9: "Check payable refused, or the capture deadline passed: the order is released
+  // and the card hold is voided"), changed by design from the path of unknown that this case pinned until OBE-170 (the
+  // block's step 6; AGENTS.md §7): one Cancel or release of the created order, the void, the failed booking and the
+  // answer of a rejected order in neutral words; nothing recorded, captured or alerted.
   it.each(["refused", "higher_amount", "balance_short"] as const)(
-    "captures, voids and confirms nothing for %s: it takes the path of unknown until OBE-170 [OBE-142 AC]",
+    "releases the order for %s: one Cancel or release, the hold voided, the booking failed, 502 in neutral words [OBE-142 AC; OBE-170 AC2]",
     async (outcome) => {
-      await expectPendingForStaff(outcome, new AppError("SUPPLIER_REJECTED"));
+      const error = new AppError("SUPPLIER_REJECTED");
+      const h = checkPayableHarness([{ outcome, error }]);
+
+      const answer = await h.run();
+
+      // The error of a rejected order: 502 SUPPLIER_ERROR, naming no outcome and no supplier.
+      expect(answer, outcome).toMatchObject({ code: "SUPPLIER_ERROR", status: 502, cause: error });
+      expect(JSON.stringify((answer as AppError).message), outcome).not.toMatch(NOT_NEUTRAL);
+      // One release of the created order, with the booking's offices.
+      const released = h.fake.callsOf("cancelOrRelease.cancel");
+      expect(released, outcome).toHaveLength(1);
+      expect(released[0]?.query, outcome).toEqual({
+        supplierOrderRef: "fake-order-of-VXK7M2Q9",
+        ownerOfficeId: null,
+        queuingOfficeId: null,
+      });
+      expect(released[0]?.context, outcome).toMatchObject({
+        operation: "checkout.complete",
+        bookingId: h.booking.id,
+      });
+      // The hold voided, then the booking failed with the check's code and the void's state.
+      expect(h.gatewayVoid, outcome).toHaveBeenCalledOnce();
+      expect(h.failBooking, outcome).toHaveBeenCalledOnce();
+      expect(h.failBooking.mock.calls[0]?.[3], outcome).toEqual({
+        code: "SUPPLIER_REJECTED",
+        voided: h.voided,
+      });
+      // No record step, no capture, no issue, no staff alert or event of its own.
+      expect(h.record, outcome).not.toHaveBeenCalled();
+      expect(h.capture, outcome).not.toHaveBeenCalled();
+      expect(h.issue, outcome).not.toHaveBeenCalled();
+      expect(h.enqueue, outcome).not.toHaveBeenCalled();
+      expect(h.event, outcome).not.toHaveBeenCalled();
+      expect(h.logger.error, outcome).not.toHaveBeenCalled();
+      expect(h.logger.info, outcome).toHaveBeenCalledWith(
+        { bookingId: h.booking.id, outcome, release: "cancelled" },
+        "bookings.order_released",
+      );
+      expect(h.fake.callsOf("checkPayable.check"), outcome).toHaveLength(1);
     },
   );
 
