@@ -29,6 +29,8 @@
 //   Ticketing          write  60 s       PKF-122
 //   OrderDetail        read   15 s       PKF-119
 //   CancelOrder        write  30 s       PKF-121
+//   WalletBalance      read   15 s       PKF-059 (2027-01-01, OBE-170: the balance Check payable reads, once per
+//                                        completion, A21; PKF-061 assumed)
 //
 // The client sends every request once: it repeats neither a write, which may have happened at PKFare, nor a read (PKFare
 // answers calls made at the same time with errors, PKF-029, and counts searches against its look-to-book limit, B046,
@@ -47,7 +49,8 @@ export type PkfareOperationName =
   | "OrderPricing"
   | "Ticketing"
   | "OrderDetail"
-  | "CancelOrder";
+  | "CancelOrder"
+  | "WalletBalance";
 
 /** `read`: has no effect at PKFare; `write`: creates, prices, pays or cancels an order. Neither is ever repeated. */
 export type PkfareCallKind = "read" | "write";
@@ -68,6 +71,7 @@ export const PKFARE_OPERATIONS: Readonly<Record<PkfareOperationName, PkfareOpera
   Ticketing: Object.freeze({ name: "Ticketing", kind: "write" }),
   OrderDetail: Object.freeze({ name: "OrderDetail", kind: "read" }),
   CancelOrder: Object.freeze({ name: "CancelOrder", kind: "write" }),
+  WalletBalance: Object.freeze({ name: "WalletBalance", kind: "read" }),
 });
 
 /** What the client is configured with: the time-out of each operation, in milliseconds. */
@@ -87,6 +91,7 @@ export const DEFAULT_PKFARE_LIMITS: PkfareLimits = Object.freeze({
     Ticketing: 60_000,
     OrderDetail: 15_000,
     CancelOrder: 30_000,
+    WalletBalance: 15_000,
   }),
 });
 

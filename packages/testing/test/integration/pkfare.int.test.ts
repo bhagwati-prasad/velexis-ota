@@ -4,6 +4,8 @@
 // PostgreSQL, Redis or Mailpit; the global setup of vitest.int.config.ts still builds its template database for the
 // other files). The answers derived here from the recorded set are named as derived; nothing is written under the
 // fake's `fixtures/`.
+// 2027-01-01 (OBE-170): the wallet's six members pass through (X-076's WalletBalance with a balance, its counts, B207
+// again without one, and its script), and the re-exports name the wallet's two types.
 import { createServer } from "node:net";
 import * as fakePackage from "@velexis/pkfare-stub";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -18,6 +20,8 @@ import {
   startPkfareFake,
   TIMEOUT_HOLD_MS,
   withAddedFixtures,
+  type FakeWallet,
+  type FakeWalletCounts,
   type PkfareFake,
   type RecordedFixture,
   type StartPkfareFakeOptions,
@@ -218,5 +222,65 @@ describe("startPkfareFake [OBE-160]", () => {
     expect(TIMEOUT_HOLD_MS).toBe(fakePackage.TIMEOUT_HOLD_MS);
     expect(loadFixtureSet).toBe(fakePackage.loadFixtureSet);
     expect(SERVED_OPERATIONS).toContain("Shopping");
+    // X-076's wallet types (OBE-170): the fake's own, both ways (a type check; tsc -b compiles this file).
+    const wallet: FakeWallet = { currency: "USD", available: "65.42" } satisfies fakePackage.FakeWallet;
+    const counts: fakePackage.FakeWalletCounts = {
+      reads: 0,
+      debits: 0,
+      refusals: 0,
+    } satisfies FakeWalletCounts;
+    expect([wallet, counts]).toEqual([
+      { currency: "USD", available: "65.42" },
+      { reads: 0, debits: 0, refusals: 0 },
+    ]);
+  });
+});
+
+/** One signed WalletBalance request (its body is the signature alone, PKF-059). */
+function walletBalance(fake: PkfareFake): Promise<Response> {
+  return fetch(`${fake.url}/json/walletBalance`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ authentication: fakeAuthentication() }),
+  });
+}
+
+interface WalletBody {
+  readonly errorCode?: string;
+  readonly data?: {
+    readonly mainWallet: ReadonlyArray<{ readonly currency: string; readonly availableBalance: number }>;
+  };
+}
+
+describe("the fake's wallet through @velexis/testing/pkfare [OBE-170]", () => {
+  it("passes setWallet, wallet, walletCounts, clearWallet, scriptWallet and resetWallet through to a running fake", async () => {
+    const fake = await start();
+    // No wallet set: PKFare's recorded B207, and no balance.
+    expect(fake.wallet()).toBeUndefined();
+    expect(((await (await walletBalance(fake)).json()) as WalletBody).errorCode).toBe("B207");
+
+    fake.setWallet({ currency: "USD", available: "7319.46" });
+    expect(fake.wallet()).toEqual({ currency: "USD", available: "7319.46" });
+    const answered = (await (await walletBalance(fake)).json()) as WalletBody;
+    expect(answered.errorCode).toBe("0");
+    expect(answered.data?.mainWallet).toEqual([
+      expect.objectContaining({ currency: "USD", availableBalance: 7319.46 }),
+    ]);
+    expect(fake.walletCounts()).toEqual({ reads: 2, debits: 0, refusals: 0 });
+    expect(() => fake.setWallet({ currency: "usd", available: "1.00" })).toThrow(TypeError);
+
+    fake.clearWallet();
+    expect(fake.wallet()).toBeUndefined();
+    expect(((await (await walletBalance(fake)).json()) as WalletBody).errorCode).toBe("B207");
+
+    fake.scriptWallet({ kind: "drop" }, { times: 1 });
+    await expect(walletBalance(fake)).rejects.toThrow();
+    expect(fake.requests().at(-1)).toMatchObject({ operation: "WalletBalance", outcome: "drop" });
+    expect(fake.walletCounts().reads).toBe(4);
+
+    fake.setWallet({ currency: "USD", available: "65.42" });
+    fake.resetWallet();
+    expect(fake.wallet()).toBeUndefined();
+    expect(fake.walletCounts()).toEqual({ reads: 0, debits: 0, refusals: 0 });
   });
 });

@@ -213,6 +213,7 @@ const fast: PkfareLimits = {
     Ticketing: 30,
     OrderDetail: 30,
     CancelOrder: 30,
+    WalletBalance: 30,
   },
 };
 

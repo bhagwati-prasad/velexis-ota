@@ -17,6 +17,10 @@
 // 2026-12-22 (OBE-188 step 4): no error of the adapter's members carries `error.supplier`, so no answer of either scope
 // holds one: a PKFare source is Velexis's in this milestone (ADR-0030 item 30) and OBE-151's rule attaches the issue for
 // a call on the OTA's own source only. create-order-call.test.ts proves the same for every row of OBE-169's code table.
+// 2027-01-01 (OBE-170): the members gain Check payable (check-payable-call.ts: OrderPricing, then WalletBalance) and
+// Cancel or release (cancel-order-call.ts: CancelOrder) on the adapter's client and targets, while the declaration stays
+// as it is (`servicing.*` is `request`: bookings.cancel never sends CancelOrder); their errors carry no supplier issue
+// either (the case below beside OBE-188's; check-payable-call.test.ts and cancel-order-call.test.ts prove every row).
 import { AppError, toErrorEnvelope } from "@velexis/errors";
 import type { PinoLogger } from "nestjs-pino";
 import { describe, expect, it, vi } from "vitest";
@@ -26,6 +30,8 @@ import { SupplyEngine } from "../../engine/supply-engine";
 import { ticketingPolicyOf } from "../../engine/ticketing-policy";
 import { CAPABILITY_ROWS, type SearchQuery } from "../../interface";
 import type { SupplySource } from "../../registry/supply-registry";
+import { PkfareCancelOrderCall } from "./cancel-order-call";
+import { PkfareCheckPayableCall } from "./check-payable-call";
 import { PKFARE_ORDER_PLACEMENT, PkfareCreateOrderCall } from "./create-order-call";
 import { DEFAULT_PKFARE_LIMITS } from "./limits";
 import { PKFARE_CAPABILITIES, PKFARE_SUPPLIER, PkfareAdapter } from "./pkfare.adapter";
@@ -131,6 +137,26 @@ describe("the PKFare adapter's declaration [OBE-160]", () => {
     for (const member of ["upsell", "findOrder", "extras", "cardFeeQuote", "updateOrder"]) {
       expect(pkfare).not.toHaveProperty(member);
     }
+  });
+
+  it("[OBE-170] has its Check payable and its Cancel or release on the adapter's client and targets, with the declaration as it was", () => {
+    const { adapter: pkfare, client, targets } = adapter();
+    expect(pkfare.checkPayable).toBeInstanceOf(PkfareCheckPayableCall);
+    expect(pkfare.cancelOrRelease).toBeInstanceOf(PkfareCancelOrderCall);
+    for (const member of [pkfare.checkPayable, pkfare.cancelOrRelease]) {
+      expect((member as unknown as { client: unknown }).client).toBe(client);
+      expect((member as unknown as { targets: unknown }).targets).toBe(targets);
+    }
+    // Every after-sales operation stays a request for staff: no cancellation of a booking sends CancelOrder.
+    expect(PKFARE_CAPABILITIES.servicing).toEqual({
+      cancel: "request",
+      void: "request",
+      refund: "request",
+      change: "request",
+    });
+    // Request ticketing stays OBE-172's.
+    expect(pkfare).not.toHaveProperty("requestTicketing");
+    expect(client.call).not.toHaveBeenCalled();
   });
 
   it("is a source paid from a supplier balance: an OTA on manual_review does not get it (OBE-144)", () => {
@@ -386,6 +412,67 @@ describe("no error.supplier for a Velexis PKFare source (OBE-188 step 3; OBE-151
       expect(error.supplier, error.code).toBeUndefined();
       for (const exposeSupplier of [true, false]) {
         const { body } = toErrorEnvelope(error, "req-obe-one-eight-eight", { exposeSupplier });
+        expect(body.error, `${error.code} ${String(exposeSupplier)}`).not.toHaveProperty("supplier");
+      }
+    }
+  });
+
+  it("[OBE-170] answers the refusals of Check payable and of Cancel or release with no supplier issue in either scope", async () => {
+    const noTarget = () => Promise.resolve({ ok: false as const, reason: "no_connection" });
+    const order = { supplierOrderRef: "100000000000000001" } as never;
+    const errors: AppError[] = [];
+
+    // Check payable: no expected debit (nothing checked), and no PKFare source that sells (424); an OrderPricing that
+    // timed out after it left (504).
+    const { adapter: pkfare } = adapter({}, noTarget);
+    const context = { ...fakeCallContext({ operation: "checkout.complete" }), bookingId: "bkg_1" };
+    const debit = {
+      expectedDebit: { amount: "65.42", currency: "USD" },
+      askedAt: new Date("2027-01-01T00:00:00Z"),
+    };
+    for (const query of [{ order }, { order, ...debit }]) {
+      const checked = await pkfare.checkPayable.check(context, query);
+      if (checked.outcome !== "payable") {
+        errors.push(checked.error);
+      }
+    }
+    const timedOut = adapter({}, () => Promise.resolve({ ok: true as const, target: TARGET }));
+    timedOut.client.call.mockRejectedValue(new PkfareCallError("timeout", "OrderPricing", null, "sreq_9"));
+    const late = await timedOut.adapter.checkPayable.check(context, { order, ...debit });
+    if (late.outcome !== "payable") {
+      errors.push(late.error);
+    }
+
+    // Cancel or release: no PKFare source that sells (424), and a CancelOrder that timed out after it left (504).
+    const released = await pkfare.cancelOrRelease.cancel(context, {
+      supplierOrderRef: "100000000000000001",
+      ownerOfficeId: null,
+      queuingOfficeId: null,
+    });
+    if (released.outcome !== "cancelled") {
+      errors.push(released.error);
+    }
+    timedOut.client.call.mockRejectedValue(new PkfareCallError("timeout", "CancelOrder", null, "sreq_9"));
+    const lost = await timedOut.adapter.cancelOrRelease.cancel(context, {
+      supplierOrderRef: "100000000000000001",
+      ownerOfficeId: null,
+      queuingOfficeId: null,
+    });
+    if (lost.outcome !== "cancelled") {
+      errors.push(lost.error);
+    }
+
+    expect(errors.map((error) => error.code)).toEqual([
+      "INTERNAL_ERROR",
+      "SUPPLIER_NOT_CONFIGURED",
+      "SUPPLIER_TIMEOUT",
+      "SUPPLIER_NOT_CONFIGURED",
+      "SUPPLIER_TIMEOUT",
+    ]);
+    for (const error of errors) {
+      expect(error.supplier, error.code).toBeUndefined();
+      for (const exposeSupplier of [true, false]) {
+        const { body } = toErrorEnvelope(error, "req-obe-one-seven-zero", { exposeSupplier });
         expect(body.error, `${error.code} ${String(exposeSupplier)}`).not.toHaveProperty("supplier");
       }
     }

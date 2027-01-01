@@ -37,6 +37,14 @@
 // owner's go for wave 89 and named in the wave's report, where the owner may change it: the argument
 // `PricedOfferPayment`, its member `paidFromSupplierBalance`, the refusal as a thrown `Error` and its message.
 // 2026-12-19: accepted with the owner's go for wave 90.
+// 2027-01-01 (OBE-170 step 9; the owner's answer "Add all three files (Recommended)" of 2027-01-01 to OBE-170's
+// question headed "Wallet check"): one read selects two of the three columns, `expectedDebitOf`: the stored expected
+// debit and its currency of one priced offer, as text, for the completion's Check payable alone
+// (bookings/booking-orchestrator.service.ts, for a source paid from a supplier balance), which compares them with the
+// order's pricing at the source and stores them on the booking's order row; no answer returns them. `byId` still names
+// its own columns and none of the three, and `insert` and its refusal are as they were. Proposed (lead), made after the
+// owner's word of 2026-12-30 and named in the wave's report, where the owner may change it: the method's name and its
+// answer `undefined` for a priced offer without both columns.
 //
 // 2026-12-19 (OBE-192; plan A15 and A20; tenant migration 0017): a priced offer of a Velexis source that a Velexis
 // price rule adjusted stores the adjustment as its own amount (`price_adjustment`, summed over its offers) and pins the
@@ -181,6 +189,29 @@ export class PricedOffersRepository {
       ])
       .where("p.id", "=", id)
       .executeTakeFirst();
+  }
+
+  /**
+   * The expected debit of priced offer `id` and its currency (OBE-165's columns), as text: what the completion's Check
+   * payable compares with the order's pricing at the source (OBE-170, see the file header). `undefined` for an unknown
+   * id or a priced offer without both (a source the agency pays).
+   */
+  async expectedDebitOf(
+    trx: TenantTransaction,
+    id: string,
+  ): Promise<{ readonly amount: string; readonly currency: string } | undefined> {
+    const row = await trx
+      .selectFrom("priced_offers")
+      .select([
+        sql<string | null>`expected_debit_amount::text`.as("amount"),
+        sql<string | null>`expected_debit_currency::text`.as("currency"),
+      ])
+      .where("id", "=", id)
+      .executeTakeFirst();
+    if (row === undefined || row.amount === null || row.currency === null) {
+      return undefined;
+    }
+    return { amount: row.amount, currency: row.currency };
   }
 
   /**

@@ -230,6 +230,30 @@
 // (`order_not_payable`) and words, the log line's name, no reconciliation window for the pending booking, and the `504`
 // as the answer.
 // 2026-12-09: accepted with the owner's go for wave 83.
+// 2027-01-01 (OBE-170; plan §4.9, "Check payable refused, or the capture deadline passed: the order is released and the
+// card hold is voided", and §4.10, money rule 3, plan key BM7-04; OADR-0020 items 4 and 6): the release path of the
+// three refusals, and what a balance-paid source is asked and stores.
+//   - The query: for a source paid from a supplier balance (`writesAhead`), the stored expected debit of the priced
+//     offer the order was sent for (the re-priced offer after money rule 1; OBE-165's columns, read through
+//     `PricedOffersRepository.expectedDebitOf` in a tenant transaction, by the owner's answer "Add all three files
+//     (Recommended)" of 2027-01-01) and the time asked (`askedAt`, this file's clock); for any other source the created
+//     order alone, as before. A debit that cannot be read is none: the source answers `unknown`.
+//   - `refused`, `higher_amount` and `balance_short` (RELEASED_OUTCOMES): the order is released through the engine's
+//     Cancel or release, routed by the booking's row, for the created order's number and the booking's offices.
+//     `cancelled` or `order_not_found` (nothing is left to pay): the card hold is voided (an airline-card payment is
+//     never voided, as `repriceIfNeeded` does), the booking fails with the check's code and the void's state, and the
+//     answer is the error of a rejected order (`rejectionAnswer`: `502 SUPPLIER_ERROR` in neutral words); no event of
+//     its own, no staff alert, the info line `bookings.order_released`. Any other answer of the release, or a throw:
+//     the path of `unknown` above (pending, the hold kept, the staff alert, `504`), with the error line
+//     `bookings.order_release_failed` (the outcome, the release's outcome and its code).
+//   - `payable` with what the source priced (`orderPricing`): the record step's transaction also writes the booking's
+//     order row (`SupplierOrdersRepository.recordOrderPricing`: the time asked, the pricing's amount and currency, the
+//     hold end and the expected debit), so a confirmed booking always has them and a failed write rolls the record back
+//     (the record step's own failure path). The wallet balance is never read, stored or logged here.
+// Proposed (lead), made after the owner's word of 2026-12-30 and named in the wave's report, where the owner may change
+// it: the release for every source, the order number from the created order in hand, no event of its own and no staff
+// alert on a clean release, the log lines' names, the stored values in the record step's transaction, `askedAt` stored
+// as the time of the order pricing, and no void of an airline-card payment.
 // 2026-12-08 (OBE-129; multi-supplier plan §4.2 and §4.9, plan key E3-06; OADR-0003 point 6): the other completion
 // entries dispatch by the source.
 //   - checkout.completeWithAirlineCard: step 0 reads the source of the checkout's priced offer and its declaration
@@ -327,6 +351,8 @@
 // The unknown outcome of such a source is OBE-218's (the staff's review at once, no reconciliation window, one neutral
 // alert): this task adds no alert. Until OBE-170 the PKFare adapter has no Check payable, so a created PKFare order ends
 // at `notPayable` (`504 SUPPLIER_TIMEOUT`, the booking pending with its hold, nothing captured, the alert NOT_PAYABLE).
+// 2027-01-01 (OBE-170): it has one (OrderPricing, then WalletBalance), so a created PKFare order is payable, released or
+// pending by the paragraph of OBE-170 above; with no wallet set PKFare's B207 keeps it at `notPayable`.
 // Proposed (lead), made after the owner's go for wave 92 and named in the wave's report, where the owner may change it:
 // the write-ahead before the consume in the transaction, the `503` and its words, the log lines' names, the order
 // number written before Check payable, and the placement carried with the claim (`Claimed.placement`).
@@ -413,7 +439,9 @@ import {
   type SourceTicketingPolicy,
 } from "../supply/engine";
 import type {
+  CancelOrReleaseCallResult,
   CheckPayableCallResult,
+  CheckPayableQuery,
   CreateOrderCallResult,
   CreateOrderQuery,
   ExtrasPriceQuery,
@@ -560,6 +588,12 @@ export const NOT_PAYABLE_EVENT = "booking.order_not_payable";
  * dedupe key is `staff.manual_review:<bkg_…>:order_not_payable`.
  */
 export const NOT_PAYABLE = "order_not_payable";
+
+/**
+ * The outcomes of Check payable whose order is released (OBE-170; plan §4.9): the source refuses the order, prices it
+ * above the expected debit, or its balance does not cover it (see the file header).
+ */
+const RELEASED_OUTCOMES: ReadonlySet<string> = new Set(["refused", "higher_amount", "balance_short"]);
 
 /**
  * The staff alert's kind of an unknown outcome of a source the reconciliation does not look for (OBE-218; the file
@@ -1650,14 +1684,39 @@ export class BookingOrchestrator {
       }
     }
 
-    // Check payable (OBE-142): only `payable` goes on to the record step and the capture (see the file header).
-    const payable = await this.checkPayable(tenant, booking, order);
+    // Check payable (OBE-142): only `payable` goes on to the record step and the capture (see the file header). OBE-170:
+    // a source paid from a supplier balance is asked with the stored expected debit of the priced offer the order was
+    // sent for and the time asked, and the three refusals release the order.
+    const debit = writesAhead(prepared) ? await this.expectedDebitOf(priced.row.id) : undefined;
+    const askedAt = this.clock.now();
+    const query: CheckPayableQuery = writesAhead(prepared)
+      ? { order, expectedDebit: debit, askedAt }
+      : { order };
+    const payable = await this.checkPayable(tenant, booking, query);
     if (payable.outcome !== "payable") {
+      if (RELEASED_OUTCOMES.has(payable.outcome)) {
+        throw await this.releaseOrder(tenant, ctx, prepared, claim, order, payable, {
+          priced,
+          repriced,
+          issue,
+        });
+      }
       throw await this.notPayable(tenant, prepared, claim, payable.outcome, payable.error, {
         repriced,
         issue,
       });
     }
+    // OBE-170: what the source priced, with the expected debit, goes on the booking's order row in the record step.
+    const orderPricing =
+      payable.orderPricing === undefined || debit === undefined
+        ? undefined
+        : {
+            pricedAt: askedAt,
+            amount: payable.orderPricing.amount,
+            currency: payable.orderPricing.currency,
+            holdEndsAt: payable.orderPricing.holdEndsAt,
+            expectedDebit: debit.amount,
+          };
 
     let velexisSource: boolean;
     let recorded: { readonly result: RecordedOrder; readonly airlineCaptured: boolean | undefined };
@@ -1680,6 +1739,13 @@ export class BookingOrchestrator {
         const current = await this.repository.booking(trx, booking.id);
         if (current === undefined) {
           throw new Error("a claimed booking is not readable");
+        }
+        if (
+          orderPricing !== undefined &&
+          !(await this.supplierOrders.recordOrderPricing(trx, booking.id, "flight", orderPricing))
+        ) {
+          // OBE-170: a balance-paid source's order row holds what Check payable priced, or nothing is recorded.
+          throw new Error("a claimed booking of a source paid from a supplier balance has no order row");
         }
         const result = await this.recorder.record(trx, {
           schema: tenant.schemaName,
@@ -1814,20 +1880,21 @@ export class BookingOrchestrator {
   }
 
   /**
-   * Check payable through the engine (OBE-142), routed by the booking's row, with the created order. An error the engine
-   * throws (an unknown source, an adapter without the call, an answer outside the five outcomes) is `unknown`: nothing
-   * proves the order payable.
+   * Check payable through the engine (OBE-142), routed by the booking's row, with the created order (and, since OBE-170,
+   * for a source paid from a supplier balance, the expected debit and the time asked). An error the engine throws (an
+   * unknown source, an adapter without the call, an answer outside the five outcomes) is `unknown`: nothing proves the
+   * order payable.
    */
   private async checkPayable(
     tenant: RequestTenant,
     booking: BookingRow,
-    order: NeutralOrder,
+    query: CheckPayableQuery,
   ): Promise<CheckPayableCallResult> {
     try {
       return await this.engine.checkPayable(
         { ...this.supplyContext(tenant), bookingId: booking.id },
         { supplier: booking.supplier, supplyId: booking.supplyId ?? null },
-        { order },
+        query,
       );
     } catch (error) {
       if (error instanceof AppError) {
@@ -1837,6 +1904,100 @@ export class BookingOrchestrator {
       this.logger.error({ bookingId: booking.id, err: error }, "bookings.check_payable_error");
       return { outcome: "unknown", error: new AppError("INTERNAL_ERROR", { cause: error }), call: null };
     }
+  }
+
+  /**
+   * The stored expected debit of priced offer `pricedOfferId` and its currency (OBE-165), for Check payable (OBE-170),
+   * read through the priced offers' repository in a tenant transaction; `undefined` for a priced offer that holds none,
+   * or a read that failed (logged with the error's name only): Check payable then answers `unknown`.
+   */
+  private async expectedDebitOf(
+    pricedOfferId: string,
+  ): Promise<{ readonly amount: string; readonly currency: string } | undefined> {
+    try {
+      return await this.tx.run((trx) => this.pricedOfferRows.expectedDebitOf(trx, pricedOfferId));
+    } catch (error) {
+      this.logger.error(
+        { pricedOfferId, errorName: error instanceof Error ? error.name : typeof error },
+        "bookings.expected_debit_not_read",
+      );
+      return undefined;
+    }
+  }
+
+  /**
+   * The release of an order that Check payable refused (OBE-170; see the file header): Cancel or release through the
+   * engine, routed by the booking's row, for the created order's number and the booking's offices. `cancelled` or
+   * `order_not_found`: the hold voided (never an airline-card payment's), the booking failed with the check's code, and
+   * the error of a rejected order as the answer. Any other outcome or a throw: the path of `unknown` (`notPayable`),
+   * nothing voided.
+   */
+  private async releaseOrder(
+    tenant: RequestTenant,
+    ctx: GatewayContext,
+    prepared: Prepared,
+    claim: Claimed,
+    order: NeutralOrder,
+    payable: Exclude<CheckPayableCallResult, { outcome: "payable" }>,
+    sent: {
+      readonly priced: CheckoutPricedOffer;
+      readonly repriced: Repriced | undefined;
+      readonly issue: boolean;
+    },
+  ): Promise<unknown> {
+    const { booking } = claim;
+    let released: CancelOrReleaseCallResult | undefined;
+    try {
+      released = await this.engine.cancelOrRelease(
+        { ...this.supplyContext(tenant), bookingId: booking.id },
+        { supplier: booking.supplier, supplyId: booking.supplyId ?? null },
+        {
+          supplierOrderRef: order.supplierOrderRef,
+          ownerOfficeId: booking.ownerOfficeId,
+          queuingOfficeId: booking.queuingOfficeId,
+        },
+      );
+    } catch (error) {
+      released = undefined;
+      this.logger.error(
+        {
+          bookingId: booking.id,
+          outcome: payable.outcome,
+          release: "thrown",
+          code: error instanceof AppError ? error.code : "INTERNAL_ERROR",
+        },
+        "bookings.order_release_failed",
+      );
+    }
+    if (released === undefined) {
+      return await this.notPayable(tenant, prepared, claim, payable.outcome, payable.error, sent);
+    }
+    if (released.outcome !== "cancelled" && released.outcome !== "order_not_found") {
+      this.logger.error(
+        {
+          bookingId: booking.id,
+          outcome: payable.outcome,
+          release: released.outcome,
+          code: released.error.code,
+        },
+        "bookings.order_release_failed",
+      );
+      return await this.notPayable(tenant, prepared, claim, payable.outcome, payable.error, sent);
+    }
+    this.logger.info(
+      { bookingId: booking.id, outcome: payable.outcome, release: released.outcome },
+      "bookings.order_released",
+    );
+    // As `repriceIfNeeded` does: an airline-card payment has nothing to void.
+    const voided = isAirlineCard(prepared.payment)
+      ? false
+      : await this.voidPayment(tenant, ctx, prepared, claim.payment);
+    await this.failBooking(tenant, prepared, claim, { code: payable.error.code, voided });
+    const { checkout, minorUnits } = prepared;
+    return rejectionAnswer(payable.error, {
+      oldPrice: this.money(checkout.totalAmount, checkout.currency, minorUnits),
+      pricedOfferId: sent.priced.row.id,
+    });
   }
 
   /**
@@ -2577,7 +2738,9 @@ export class BookingOrchestrator {
       velexisSource = await this.velexisSource(claim.booking);
     } catch (error) {
       // The alert's locator stays the neutral one of a Velexis source (record-locators.ts); the booking has none yet.
-      this.logger.warn({ bookingId: claim.booking.id, err: error }, "bookings.source_not_read");
+      // The error's name only, never its message (OBE-170, as OBE-218's line in `unknownOutcome`).
+      const errorName = error instanceof Error ? error.name : typeof error;
+      this.logger.warn({ bookingId: claim.booking.id, errorName }, "bookings.source_not_read");
     }
     let pending: BookingRow | undefined;
     try {

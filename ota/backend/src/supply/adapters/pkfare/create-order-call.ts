@@ -96,8 +96,11 @@ const notSent = (error: AppError): NotCreated => ({ outcome: "not_sent", error, 
 /** A defect of this process before anything left: `not_sent`, `500 INTERNAL_ERROR`, no cause (see the file header). */
 const defect = (): NotCreated => notSent(new AppError("INTERNAL_ERROR"));
 
-/** The public error of a call that left and failed (see the file header). */
-function failureCodeOf(error: PkfareCallError): ErrorCode {
+/**
+ * The public error of a call that left and failed (see the file header); since OBE-170 check-payable-call.ts and
+ * cancel-order-call.ts read their failures by it too.
+ */
+export function failureCodeOf(error: PkfareCallError): ErrorCode {
   if (error.kind === "timeout" || (error.kind === "http" && error.status === 504)) {
     return "SUPPLIER_TIMEOUT";
   }

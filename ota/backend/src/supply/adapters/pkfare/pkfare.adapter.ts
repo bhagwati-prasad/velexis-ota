@@ -59,6 +59,13 @@
 // ("Accept the gap (Recommended)"; OBE-169's note of that day on dialog 4). A PKFare booking is read back through the
 // folder's snapshot reader (order-reader.ts), which src/supply/readers/ looks up under `pkfare` (the owner's word on
 // OBE-169's Files gap, wave 92), so the guest's and the staff's reads and the cancellation's read open it.
+// 2027-01-01 (OBE-170): the members gain `checkPayable` (check-payable-call.ts: OrderPricing, then WalletBalance, each
+// once, against the re-priced offer's expected debit) and `cancelOrRelease` (cancel-order-call.ts: CancelOrder), on the
+// adapter's client and targets, so a created PKFare order is checked payable before the record step and the capture,
+// and an order Check payable refuses is released. The declaration stays as it is: `servicing.*` is still `request`, so
+// bookings.cancel and the console's cancellation ask staff and never send CancelOrder (OBE-136's mode); only the
+// release of a refused order calls it. Request ticketing stays OBE-172's: until then a payable PKFare completion is
+// captured and its ticketing request fails (the issue step's path for a source paid from a supplier balance).
 //
 // Proposed (lead), made after the owner's go for wave 87 and named in the wave's report, where the owner may change it:
 // the class's and file's names, and each value of the table above.
@@ -67,6 +74,8 @@ import { Inject, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import type { ApiConfig } from "../../../config";
 import type { SupplierAdapter, SupplierCapabilities } from "../../interface";
+import { PkfareCancelOrderCall } from "./cancel-order-call";
+import { PkfareCheckPayableCall } from "./check-payable-call";
 import { PkfareCreateOrderCall, pkfareContactOf } from "./create-order-call";
 import { PkfareClient } from "./pkfare.client";
 import { PkfarePriceCall } from "./price-call";
@@ -105,19 +114,21 @@ export const PKFARE_CAPABILITIES: SupplierCapabilities = Object.freeze({
 });
 
 /**
- * The PKFare adapter: its declaration, its search call, its price call and its Create order, PreciseBooking (OBE-169;
- * see the file header).
+ * The PKFare adapter: its declaration, its search call, its price call, its Create order, PreciseBooking (OBE-169), its
+ * Check payable and its Cancel or release (OBE-170; see the file header).
  */
 @Injectable()
 export class PkfareAdapter implements Pick<
   SupplierAdapter<PkfareShoppingRequest>,
-  "supplier" | "capabilities" | "search" | "price" | "createOrder"
+  "supplier" | "capabilities" | "search" | "price" | "createOrder" | "checkPayable" | "cancelOrRelease"
 > {
   readonly supplier = PKFARE_SUPPLIER;
   readonly capabilities = PKFARE_CAPABILITIES;
   readonly search: PkfareSearchCall;
   readonly price: PkfarePriceCall;
   readonly createOrder: PkfareCreateOrderCall;
+  readonly checkPayable: PkfareCheckPayableCall;
+  readonly cancelOrRelease: PkfareCancelOrderCall;
 
   constructor(
     private readonly client: PkfareClient,
@@ -135,5 +146,7 @@ export class PkfareAdapter implements Pick<
         config.get("PKFARE_CONTACT_PHONE", { infer: true }),
       ),
     );
+    this.checkPayable = new PkfareCheckPayableCall(this.client, this.targets);
+    this.cancelOrRelease = new PkfareCancelOrderCall(this.client, this.targets);
   }
 }

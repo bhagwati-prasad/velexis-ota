@@ -161,6 +161,15 @@
 // `CheckPayableCallResult` with a call record that may be `null` on every outcome, and the member `checkPayable`,
 // required.
 // 2026-12-09: accepted with the owner's go for wave 83.
+// 2027-01-01 (OBE-170; plan §4.10, money rule 3; the owner's answer "Add all three files (Recommended)" of 2027-01-01
+// to OBE-170's question headed "Wallet check"): the query and the `payable` answer gain three optional members, so an
+// adapter that answers from the created order, the fake adapter, the engine and every other caller stay as they are.
+// The completion of a source paid from a supplier balance passes the re-priced offer's stored expected debit
+// (`expectedDebit`, OBE-165) and the time it asked (`askedAt`); such a source's adapter compares them with the order's
+// pricing and the balance, and answers `payable` with what it priced (`orderPricing`: the amount and currency, and the
+// hold end), which the completion stores on the booking's order row. A source without them answers as before.
+// Proposed (lead), made after the owner's word of 2026-12-30 and named in the wave's report, where the owner may change
+// it: the members' names and types.
 //
 // 2026-12-08 (OBE-218; the owner's pick 1B for OBE-128's open point (1); OADR-0003 point 9): Create order's `send`,
 // and a source's airline-card extension, never throw once the engine's pre-action point let the order through, since
@@ -918,6 +927,14 @@ export interface CheckPayableContext extends SupplyCallContext {
 export interface CheckPayableQuery {
   /** The created order, as Create order answered it (redacted by the adapter). */
   readonly order: NeutralOrder;
+  /**
+   * The expected debit of the priced offer the order was sent for (OBE-165, `priced_offers.expected_debit_amount` and
+   * `expected_debit_currency`), as decimal text and its currency; given for a source paid from a supplier balance only
+   * (OBE-170). A source that compares with it answers `unknown` without it.
+   */
+  readonly expectedDebit?: { readonly amount: string; readonly currency: string } | undefined;
+  /** When the completion asked (OBE-170): the hold must end after it; given with `expectedDebit`. */
+  readonly askedAt?: Date | undefined;
 }
 
 /** The answer of Check payable (plan §4.1, the row "Check payable"; OBE-142). */
@@ -927,6 +944,12 @@ export type CheckPayableCallResult =
       readonly outcome: Extract<CheckPayableOutcome, "payable">;
       /** `null` when the source was not called (an answer read from the created order) or no call log row is known. */
       readonly call: SupplyCallRecord | null;
+      /**
+       * What the source priced the order at (OBE-170): the amount as decimal text, its currency and the end of the
+       * order's hold, which the completion stores on the booking's order row; absent for a source that prices nothing.
+       */
+      readonly orderPricing?:
+        { readonly amount: string; readonly currency: string; readonly holdEndsAt: Date } | undefined;
     }
   | {
       /**

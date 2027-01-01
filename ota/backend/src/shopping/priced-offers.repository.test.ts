@@ -233,3 +233,70 @@ describe("no answer can read the expected debit [OBE-165 AC2]", () => {
     expect(JSON.stringify(selected)).not.toMatch(/expected_debit|supplier_fee/);
   });
 });
+
+// ---- OBE-170: the expected debit read back for Check payable -------------------------------------------------------
+
+/** A transaction double for a one-row read: the table, the selection (compiled to SQL text) and the filter it gets. */
+function selectTransaction(row: unknown) {
+  const query: { table?: string; selected: string[]; where: unknown[][]; executed: number } = {
+    selected: [],
+    where: [],
+    executed: 0,
+  };
+  const builder = {
+    select(columns: ReadonlyArray<{ toOperationNode(): unknown }>) {
+      for (const column of columns) {
+        query.selected.push(JSON.stringify(column.toOperationNode()));
+      }
+      return builder;
+    },
+    where(...args: unknown[]) {
+      query.where.push(args);
+      return builder;
+    },
+    executeTakeFirst() {
+      query.executed += 1;
+      return Promise.resolve(row);
+    },
+  };
+  const trx = {
+    selectFrom(table: string) {
+      query.table = table;
+      return builder;
+    },
+  };
+  return { trx: trx as unknown as TenantTransaction, query };
+}
+
+describe("PricedOffersRepository.expectedDebitOf [OBE-170 step 9]", () => {
+  it("[OBE-170 AC9] reads the stored expected debit and its currency of one priced offer as text, and answers undefined without both", async () => {
+    const { trx, query } = selectTransaction({ amount: "65.42", currency: "USD" });
+
+    expect(await new PricedOffersRepository().expectedDebitOf(trx, PRICED_ID)).toEqual({
+      amount: "65.42",
+      currency: "USD",
+    });
+
+    // One statement: the two columns as text, by the priced offer's id, in the caller's transaction; not the fee.
+    expect(query.table).toBe("priced_offers");
+    expect(query.where).toEqual([["id", "=", PRICED_ID]]);
+    expect(query.executed).toBe(1);
+    expect(query.selected).toHaveLength(2);
+    expect(query.selected[0]).toMatch(/expected_debit_amount::text/);
+    expect(query.selected[0]).toMatch(/"amount"/);
+    expect(query.selected[1]).toMatch(/expected_debit_currency::text/);
+    expect(query.selected[1]).toMatch(/"currency"/);
+    expect(query.selected.join()).not.toMatch(/supplier_fee/);
+
+    // A priced offer of a source the agency pays (no debit), one with half of it, or no such priced offer.
+    for (const row of [
+      { amount: null, currency: null },
+      { amount: "65.42", currency: null },
+      { amount: null, currency: "USD" },
+      undefined,
+    ]) {
+      const other = selectTransaction(row);
+      expect(await new PricedOffersRepository().expectedDebitOf(other.trx, PRICED_ID)).toBeUndefined();
+    }
+  });
+});

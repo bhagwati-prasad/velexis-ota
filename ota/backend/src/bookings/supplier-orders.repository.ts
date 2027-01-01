@@ -29,6 +29,15 @@
 // its number (`supplier_order_ref`), once. A lost answer leaves the number NULL. Proposed (lead), made after the owner's
 // go for wave 92 and named in the wave's report, where the owner may change it: the name `recordOrderRef` and its
 // write once only. 2026-12-23: accepted with the owner's go for wave 93.
+// 2027-01-01 (OBE-170 step 4; plan §4.10, money rule 3, plan key BM7-04): the order pricing's writer. When Check payable
+// answers `payable` for a source paid from a supplier balance, the record step's transaction of checkout.complete
+// (bookings/booking-orchestrator.service.ts) writes on the booking's order of the kind, in one statement, the time of
+// the order pricing (`order_priced_at`: the time the completion asked), its amount (`order_priced_amount`), the hold
+// end (`hold_ends_at`), the expected debit (`expected_debit_amount`, the re-priced offer's stored one) and their
+// currency (`currency`), so a confirmed booking always has them and a failed write rolls the record back
+// (`recordOrderPricing`). It writes no other column: the open-case mark stays `markOpenCase`'s. Proposed (lead), made
+// after the owner's word of 2026-12-30 and named in the wave's report, where the owner may change it: the name
+// `recordOrderPricing`, its members and the write in the record step's transaction.
 //
 // 2026-12-01 (OBE-175): the reads of the watchdog `supply.paid_unticketed_watch` (paid-unticketed-watch.processor.ts):
 // the suppliers of the flight orders whose booking holds captured money without a ticket (`paidUnticketedSuppliers`),
@@ -93,6 +102,20 @@ export interface NewSupplierOrder {
   readonly kind: SupplierOrderKind;
   /** The row's creation time, which also stamps its id. */
   readonly now: Date;
+}
+
+/** What `recordOrderPricing` writes on an order (OBE-170): the order pricing Check payable answered, and the debit. */
+export interface OrderPricingRecord {
+  /** When the order was priced: the time the completion asked (`order_priced_at`). */
+  readonly pricedAt: Date;
+  /** The order pricing's amount, decimal text in `currency` (`order_priced_amount`). */
+  readonly amount: string;
+  /** The currency of both amounts (`currency`). */
+  readonly currency: string;
+  /** The end of the order's hold at the supplier (`hold_ends_at`). */
+  readonly holdEndsAt: Date;
+  /** The expected debit, decimal text in `currency` (`expected_debit_amount`). */
+  readonly expectedDebit: string;
 }
 
 /** A `booking_supplier_orders` row. */
@@ -267,6 +290,34 @@ export class SupplierOrdersRepository {
       .where("booking_id", "=", bookingId)
       .where("kind", "=", kind)
       .where("supplier_order_ref", "is", null)
+      .returning("id")
+      .executeTakeFirst();
+    return set !== undefined;
+  }
+
+  /**
+   * The order pricing of the booking's order of `kind` (OBE-170, see the file header): its time, amount, currency, the
+   * hold end and the expected debit, in one statement in the caller's transaction. True when the booking has such an
+   * order; false when it has none.
+   */
+  async recordOrderPricing(
+    trx: TenantTransaction,
+    bookingId: string,
+    kind: SupplierOrderKind,
+    pricing: OrderPricingRecord,
+  ): Promise<boolean> {
+    const set = await trx
+      .updateTable("booking_supplier_orders")
+      .set({
+        order_priced_at: pricing.pricedAt,
+        order_priced_amount: pricing.amount,
+        hold_ends_at: pricing.holdEndsAt,
+        expected_debit_amount: pricing.expectedDebit,
+        currency: pricing.currency,
+        updated_at: pricing.pricedAt,
+      })
+      .where("booking_id", "=", bookingId)
+      .where("kind", "=", kind)
       .returning("id")
       .executeTakeFirst();
     return set !== undefined;

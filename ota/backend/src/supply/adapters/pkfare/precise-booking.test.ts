@@ -7,6 +7,8 @@
 // one and named so. The travellers are synthetic: names of English letters and spaces within B062 and B064, a
 // nationality, the gender `MALE` or `FEMALE` and a document valid six months after the last flight (point 3 (a) of the
 // block's go note of 2026-12-22); their document numbers are made-up test values.
+// 2027-01-01 (OBE-170, the B4 rider of the block's note of 2026-12-24): the created order's pay-by time is pinned on a
+// derived answer with two `lastTktTime`s, the earlier of which it takes.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -378,6 +380,27 @@ describe("PreciseBooking's created order (OBE-169 step 6)", () => {
     });
     expect(bookingPayByOf(withTimes("not a time"))).toBeNull();
     expect(bookingPayByOf(data)).toBeNull();
+  });
+
+  it("[OBE-170 B4] gives the created order the earliest lastTktTime of its answer's flights as its pay-by instant (a derived answer)", () => {
+    // Derived at run time, never saved under fixtures/ (the block's note of 2026-12-24, points (2) and (3)): the
+    // recorded answer that booked an order (precise-booking/success.json holds no lastTktTime, PKF-131) with its flight
+    // given a latest ticketing time and a second flight, a copy of it under another id, given an earlier one (GMT, as
+    // the page gives it). OBE-169's surviving mutation B4 (`payBy` dropped from the neutral order) fails here.
+    const data = recordedBody("precise-booking", "success").data;
+    const [flight] = data["flights"] as JsonObject[];
+    const derived: JsonObject = {
+      ...data,
+      flights: [
+        { ...flight, lastTktTime: "2027-02-16 23:59:00" },
+        { ...flight, flightId: "derived-second-flight", lastTktTime: "2027-02-15 08:30:00" },
+      ],
+    };
+
+    const order = createdPkfareOrderOf(derived);
+
+    expect(order?.supplierOrderRef).toBe(data["orderNum"]);
+    expect(order?.payBy).toEqual({ kind: "instant", at: "2027-02-15T08:30:00Z" });
   });
 
   it("[OBE-169 AC2] reads no order from an answer without an order number or a readable solution: the order may exist", () => {

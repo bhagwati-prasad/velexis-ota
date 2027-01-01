@@ -31,6 +31,15 @@
 // their types re-exported. Nothing of before is removed or changes meaning (the lead's ruling (b) of OBE-169's go note
 // of 2026-12-22). Proposed (lead), made after the owner's go for wave 92 and named in the wave's report, where the
 // owner may change it: which members pass through. 2026-12-23: accepted with the owner's go for wave 93.
+//
+// 2027-01-01 (OBE-170; the owner's answer "K: OBE-170; J: OBE-180 (Recommended)" of 2026-12-24 put this file in OBE-170's
+// Files): a running fake also passes through X-076's wallet (tools/pkfare-stub/src/wallet.ts), under the fake's own
+// names: `setWallet` (the balance WalletBalance answers from its documented file, and Ticketing debits), `clearWallet`
+// (PKFare's recorded B207 again), `wallet`, `walletCounts` (WalletBalance's reads, the debits and the refusals of a
+// short balance), `resetWallet` and `scriptWallet` (WalletBalance's script, as `script()`'s), with the types
+// `FakeWallet` and `FakeWalletCounts` re-exported. Nothing of before is removed or changes meaning. Proposed (lead),
+// made after the owner's word of 2026-12-30 and named in the wave's report, where the owner may change it: which
+// members pass through.
 import {
   createPkfareFake,
   FAKE_PARTNER_ID,
@@ -50,6 +59,8 @@ import {
   type FixtureSet,
   type FakeOrder,
   type FakeOrderCounts,
+  type FakeWallet,
+  type FakeWalletCounts,
   type OrderOperationCounts,
   type OrderScript,
   type OrderScriptKind,
@@ -85,6 +96,9 @@ export {
   type OrderScript,
   type OrderScriptKind,
   type OrderScriptOptions,
+  // X-076's wallet (OBE-170).
+  type FakeWallet,
+  type FakeWalletCounts,
 };
 
 /**
@@ -142,6 +156,22 @@ export interface PkfareFake {
   /** Empties the store: every order, its scripts and counters, and PreciseBooking's script. Numbers are not reused. */
   resetOrders(): void;
   /**
+   * X-076's wallet (OBE-170): sets the balance (replacing it), which WalletBalance answers from its documented file and
+   * an accepted Ticketing debits. Throws a `TypeError` for a currency that is not three capital letters or an `available`
+   * that is not a decimal text of at most two decimals, 0 or more.
+   */
+  setWallet(wallet: FakeWallet): void;
+  /** Forgets the balance: WalletBalance answers PKFare's recorded B207 again, and Ticketing pays without a balance. */
+  clearWallet(): void;
+  /** The wallet (a copy, `available` with two decimals), or `undefined` while none is set. */
+  wallet(): FakeWallet | undefined;
+  /** WalletBalance's reads, the debits and the refusals of a short balance, since the start or `resetWallet()`. */
+  walletCounts(): FakeWalletCounts;
+  /** Forgets the balance, WalletBalance's script and the counts. */
+  resetWallet(): void;
+  /** WalletBalance's script (replacing its current one), played as `script()`'s; `resetWallet` forgets it. */
+  scriptWallet(script: FakeScript, options?: ScriptOptions): void;
+  /**
    * Stops listening, drops held answers and every open connection, and resolves when the port is free again.
    * Idempotent: a second call returns the same promise.
    */
@@ -176,6 +206,12 @@ export async function startPkfareFake({
     orders: () => fake.orders(),
     orderCounts: () => fake.orderCounts(),
     resetOrders: () => fake.resetOrders(),
+    setWallet: (wallet: FakeWallet) => fake.setWallet(wallet),
+    clearWallet: () => fake.clearWallet(),
+    wallet: () => fake.wallet(),
+    walletCounts: () => fake.walletCounts(),
+    resetWallet: () => fake.resetWallet(),
+    scriptWallet: (script: FakeScript, options?: ScriptOptions) => fake.scriptWallet(script, options),
     stop: () => (stopped ??= fake.close()),
   });
 }

@@ -54,6 +54,13 @@
 // consumed, and writes the created order's number on the order row before Check payable. Ruling T: the harness of Create
 // order gains two options (the source's ticketing capability and the order rows' repository), which its cases leave out,
 // so they keep their path and assertions.
+// 2027-01-01 (OBE-170; plan §4.9 and §4.10, money rule 3): the three refusals of Check payable release the order: one
+// Cancel or release through the engine for the created order's number and the booking's offices, then the void, the
+// failed booking and `502 SUPPLIER_ERROR` in neutral words (OBE-142's case of the three, changed by design in a commit of
+// its own); a release that answers `order_not_found` is released too, and any other answer or a throw takes the path of
+// `unknown`, nothing voided. A source paid from a supplier balance is asked with the stored expected debit and the time
+// asked, and what it priced is written on its order row in the record step's transaction (spies on the fake source's
+// `checkPayable.check` answer the new members); the warning of a source that cannot be read names the error only.
 import { redactPayload } from "@velexis/logger";
 import { AppError } from "@velexis/errors";
 import { describe, expect, it, vi } from "vitest";
@@ -1745,6 +1752,206 @@ describe("Check payable through the engine, with the fake source (OBE-142)", () 
       await h.run();
 
       expect(h.fake.callsOf("checkPayable.check"), step.outcome).toEqual([]);
+    }
+  });
+});
+
+// ---- The release path and the stored values of Check payable (OBE-170) -------------------------------------------
+
+/** The ticketing capability of a source paid from a supplier balance (OBE-144), as PKFare declares it. */
+const BALANCE_PAID: SupplierCapabilities["ticketing"] = {
+  issuance: "later",
+  payment: "supplier_balance",
+  ticketNumbersMayBeAbsent: false,
+};
+
+/** What a balance-paid source answers `payable` with (OBE-170): the amount it priced and the order's hold end. */
+const ORDER_PRICING = { amount: "64.09", currency: "USD", holdEndsAt: new Date("2027-01-01T12:00:00Z") };
+
+describe("Check payable's release path, with the fake source (OBE-170)", () => {
+  it("[OBE-170 AC2] releases an order that the source no longer finds (order_not_found) as one it cancelled: the hold voided, the booking failed, 502", async () => {
+    const h = checkPayableHarness([{ outcome: "balance_short", error: new AppError("SUPPLIER_REJECTED") }]);
+    h.fake.scriptCancelOrRelease({ outcome: "order_not_found" });
+
+    const answer = await h.run();
+
+    expect(answer).toMatchObject({ code: "SUPPLIER_ERROR", status: 502 });
+    expect(h.fake.callsOf("cancelOrRelease.cancel")).toHaveLength(1);
+    expect(h.gatewayVoid).toHaveBeenCalledOnce();
+    expect(h.failBooking.mock.calls[0]?.[3]).toEqual({ code: "SUPPLIER_REJECTED", voided: h.voided });
+    expect(h.record).not.toHaveBeenCalled();
+    expect(h.capture).not.toHaveBeenCalled();
+    expect(h.enqueue).not.toHaveBeenCalled();
+    expect(h.logger.info).toHaveBeenCalledWith(
+      { bookingId: h.booking.id, outcome: "balance_short", release: "order_not_found" },
+      "bookings.order_released",
+    );
+    expect(h.logger.error).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { outcome: "refused", error: new AppError("SUPPLIER_REJECTED") },
+    { outcome: "unknown", error: new AppError("SUPPLIER_TIMEOUT") },
+    { outcome: "not_sent", error: new AppError("SUPPLIER_NOT_CONFIGURED") },
+    { outcome: "version_conflict", error: new AppError("VERSION_CONFLICT") },
+  ] as const)(
+    "[OBE-170 AC3] takes the path of unknown when the release answers $outcome: pending, the hold kept, nothing voided, 504",
+    async (release) => {
+      const h = checkPayableHarness([{ outcome: "refused", error: new AppError("SUPPLIER_REJECTED") }]);
+      h.fake.scriptCancelOrRelease(release);
+
+      const answer = await h.run();
+
+      expect(answer).toMatchObject({
+        code: "SUPPLIER_TIMEOUT",
+        status: 504,
+        details: { bookingId: h.booking.id },
+      });
+      expect(h.fake.callsOf("cancelOrRelease.cancel")).toHaveLength(1);
+      expect(h.gatewayVoid).not.toHaveBeenCalled();
+      expect(h.failBooking).not.toHaveBeenCalled();
+      expect(h.record).not.toHaveBeenCalled();
+      expect(h.capture).not.toHaveBeenCalled();
+      // The staff's alert of a created order that is not payable, once.
+      expect(h.enqueue).toHaveBeenCalledOnce();
+      expect(h.event.mock.calls[0]?.[2]).toMatchObject({ type: NOT_PAYABLE_EVENT });
+      expect(h.logger.error).toHaveBeenCalledWith(
+        { bookingId: h.booking.id, outcome: "refused", release: release.outcome, code: release.error.code },
+        "bookings.order_release_failed",
+      );
+      expect(h.logger.error).toHaveBeenCalledWith(
+        { bookingId: h.booking.id, outcome: "refused", code: "SUPPLIER_REJECTED" },
+        "bookings.order_not_payable",
+      );
+      expect(h.logger.info).not.toHaveBeenCalledWith(expect.anything(), "bookings.order_released");
+    },
+  );
+
+  it("[OBE-170 AC3] takes the path of unknown when the release throws: nothing voided, the error's code only in the line", async () => {
+    const h = checkPayableHarness([{ outcome: "higher_amount", error: new AppError("SUPPLIER_REJECTED") }]);
+    vi.spyOn(h.fake.cancelOrRelease, "cancel").mockRejectedValueOnce(
+      new Error("a defect of the release 4111111111111111"),
+    );
+
+    expect(await h.run()).toMatchObject({ code: "SUPPLIER_TIMEOUT", status: 504 });
+    expect(h.gatewayVoid).not.toHaveBeenCalled();
+    expect(h.failBooking).not.toHaveBeenCalled();
+    expect(h.logger.error).toHaveBeenCalledWith(
+      { bookingId: h.booking.id, outcome: "higher_amount", release: "thrown", code: "INTERNAL_ERROR" },
+      "bookings.order_release_failed",
+    );
+    expect(JSON.stringify(h.logger.error.mock.calls)).not.toContain("4111111111111111");
+    expect(h.enqueue).toHaveBeenCalledOnce();
+  });
+
+  it("[OBE-170 AC1] asks a balance-paid source with the stored expected debit and the time asked, and stores what it priced in the record step", async () => {
+    const steps: string[] = [];
+    const recordOrderRef = vi.fn((..._args: unknown[]) => Promise.resolve(true));
+    const recordOrderPricing = vi.fn((..._args: unknown[]) => {
+      steps.push("recordOrderPricing");
+      return Promise.resolve(true);
+    });
+    const enqueue = vi.fn((..._args: unknown[]) => Promise.resolve());
+    const h = createOrderHarness([], {
+      recorded: { status: "confirmed", coverage: "none" },
+      staffRecipients: { enqueue },
+      ticketing: BALANCE_PAID,
+      supplierOrders: { recordOrderRef, recordOrderPricing } as never,
+    });
+    const expectedDebitOf = vi.fn((..._args: unknown[]) =>
+      Promise.resolve({ amount: "65.42", currency: "USD" }),
+    );
+    Object.assign(h.internals, { pricedOfferRows: { expectedDebitOf } });
+    const check = vi
+      .spyOn(h.fake.checkPayable, "check")
+      .mockResolvedValueOnce({ outcome: "payable", call: null, orderPricing: ORDER_PRICING });
+    h.record.mockImplementationOnce(() => {
+      steps.push("record");
+      return Promise.resolve({ status: "confirmed", coverage: "none" });
+    });
+    vi.spyOn(h.internals, "queueCaptureSafetyNet").mockResolvedValue(undefined);
+    vi.spyOn(h.internals, "capture").mockResolvedValue(true);
+    vi.spyOn(h.internals, "issue").mockResolvedValue(undefined);
+    vi.spyOn(h.internals, "answer").mockResolvedValue({ booking: { status: "confirmed" } });
+    vi.spyOn(h.internals, "answeredWarnings").mockResolvedValue([]);
+
+    await h.run();
+
+    // The priced offer the order was sent for (no re-price here: the checkout's own), read in a tenant transaction.
+    expect(expectedDebitOf).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      "prc_01JA4H1A3C5E7G9J1L3N5Q7S9U",
+    );
+    const [, query] = check.mock.calls[0] ?? [];
+    expect(query).toEqual({
+      order: expect.objectContaining({ supplierOrderRef: "fake-order-of-VXK7M2Q9" }),
+      expectedDebit: { amount: "65.42", currency: "USD" },
+      askedAt: new Date("2027-01-01T10:00:00Z"),
+    });
+    // In the record step's transaction, before the record.
+    expect(steps).toEqual(["recordOrderPricing", "record"]);
+    expect(recordOrderPricing).toHaveBeenCalledExactlyOnceWith(expect.anything(), h.booking.id, "flight", {
+      pricedAt: new Date("2027-01-01T10:00:00Z"),
+      amount: "64.09",
+      currency: "USD",
+      holdEndsAt: ORDER_PRICING.holdEndsAt,
+      expectedDebit: "65.42",
+    });
+    expect(h.logger.error).not.toHaveBeenCalled();
+  });
+
+  it("[OBE-170 AC3] asks a balance-paid source with no expected debit when its priced offer holds none, or the read fails", async () => {
+    for (const read of [
+      () => Promise.resolve(undefined),
+      () => Promise.reject(new Error("the read of prc_01JA4H1A3C5E7G9J1L3N5Q7S9U 65.42")),
+    ]) {
+      const h = createOrderHarness([], {
+        ticketing: BALANCE_PAID,
+        supplierOrders: { recordOrderRef: () => Promise.resolve(true) },
+      });
+      Object.assign(h.internals, { pricedOfferRows: { expectedDebitOf: read } });
+      const check = vi.spyOn(h.internals, "checkPayable").mockRejectedValue(new StopAfterRecord("stop"));
+
+      await h.run();
+
+      expect(check.mock.calls[0]?.[2]).toEqual({
+        order: expect.objectContaining({ supplierOrderRef: "fake-order-of-VXK7M2Q9" }),
+        expectedDebit: undefined,
+        askedAt: new Date("2027-01-01T10:00:00Z"),
+      });
+      expect(JSON.stringify(h.logger.error.mock.calls)).not.toMatch(/65\.42|the read of/);
+    }
+  });
+
+  it("[OBE-170] stores nothing for a source the agency pays, even when it answers what it priced, and asks it as before", async () => {
+    const h = checkPayableHarness([]);
+    const check = vi
+      .spyOn(h.fake.checkPayable, "check")
+      .mockResolvedValueOnce({ outcome: "payable", call: null, orderPricing: ORDER_PRICING });
+
+    expect(await h.run()).toBe(h.completion);
+    expect(check.mock.calls[0]?.[1]).toEqual({
+      order: expect.objectContaining({ supplierOrderRef: "fake-order-of-VXK7M2Q9" }),
+    });
+    // The order rows' repository is the harness's unreached one: nothing was written.
+    expect(h.record).toHaveBeenCalledOnce();
+    expect(h.logger.error).not.toHaveBeenCalled();
+  });
+
+  it("[OBE-170; OBE-142's note point (4)] logs the error's name only when the not-payable alert cannot tell the booking's source", async () => {
+    const h = checkPayableHarness([{ outcome: "unknown", error: new AppError("SUPPLIER_TIMEOUT") }]);
+    vi.spyOn(h.internals, "velexisSource").mockRejectedValueOnce(
+      new RangeError("platform read payload 4111111111111111"),
+    );
+
+    expect(await h.run()).toMatchObject({ code: "SUPPLIER_TIMEOUT", status: 504 });
+    expect(h.logger.warn).toHaveBeenCalledWith(
+      { bookingId: h.booking.id, errorName: "RangeError" },
+      "bookings.source_not_read",
+    );
+    const logged = JSON.stringify([h.logger.warn.mock.calls, h.logger.error.mock.calls]);
+    for (const word of ["payload", "4111111111111111", "platform read"]) {
+      expect(logged).not.toContain(word);
     }
   });
 });
