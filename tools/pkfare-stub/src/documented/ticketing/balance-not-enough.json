@@ -1,0 +1,17 @@
+{
+  "fixture": {
+    "operation": "ticketing",
+    "scenario": "balance-not-enough",
+    "source": "documentation",
+    "date": "2027-01-01",
+    "scrubbed": true,
+    "path": "/json/ticketing",
+    "doc": "docs/pkfare/API Docs/API Reference/Air ticket booking APIs/Ticketing.md:64, 190-207",
+    "description": "Written by hand from PKFare's page Ticketing.md: the code and message of line 64 (\"|B022|Ticketing failed|balance left is not enough to pay the order|\") in the envelope of its error schema, lines 190-207; not recorded: no balance could be made too short (PKF-058, PKF-127). The sandbox's one recorded Ticketing refusal wrote its message as \"Ticketing fail:…\" (PKF-128), so a reader decides on errorCode only. Assumed correct by the owner's word of 2026-12-30 until a recording replaces it (src/documented/README.md)."
+  },
+  "status": 200,
+  "body": {
+    "errorCode": "B022",
+    "errorMsg": "Ticketing failed"
+  }
+}

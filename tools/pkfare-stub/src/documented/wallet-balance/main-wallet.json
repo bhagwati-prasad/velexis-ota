@@ -1,0 +1,32 @@
+{
+  "fixture": {
+    "operation": "wallet-balance",
+    "scenario": "main-wallet",
+    "source": "documentation",
+    "date": "2027-01-01",
+    "scrubbed": true,
+    "path": "/json/walletBalance",
+    "doc": "docs/pkfare/API Docs/API Reference/Air ticket booking APIs/WalletBalance.md:21-26, 66-135, 183-198",
+    "description": "Written by hand from PKFare's page WalletBalance.md (its error code list, lines 21-26, and its answer schema, lines 66-135 and 183-198); not recorded: PKFare's sandbox answered B207 (PKF-059). The members are the page's; the values are the fake's own, not the page's samples: USD, the currency of the recorded set's prices (PKF-056), and a balance that a test replaces. buyerCode is \"scrubbed\", as the recorder writes a value off its allow-list; subBuyerWallets is left out (returned only when sub-buyer wallets exist, lines 183-185). Assumed correct by the owner's word of 2026-12-30 until a recording replaces it (src/documented/README.md)."
+  },
+  "status": 200,
+  "body": {
+    "errorCode": "0",
+    "errorMsg": "ok",
+    "data": {
+      "mainWallet": [
+        {
+          "buyerCode": "scrubbed",
+          "currency": "USD",
+          "accountStatus": "VALID",
+          "availableBalance": 2500.75,
+          "withdrawableBalance": 2500.75,
+          "cashBalance": 2500.75,
+          "creditBalance": 0,
+          "temporaryCreditBalance": 0,
+          "depositBalance": 0
+        }
+      ]
+    }
+  }
+}

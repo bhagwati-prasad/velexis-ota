@@ -91,6 +91,7 @@ describe("pnpm stub:pkfare", () => {
         "PrecisePricing /json/precisePricing_V12, Penalty /json/penaltyV4, AncillaryPricing /json/ancillaryPricingV7; " +
         "orders PreciseBooking /json/preciseBooking_V8, OrderPricing /json/orderPricingV6, Ticketing /json/ticketing, " +
         "OrderDetail /json/orderDetail/v14, CancelOrder /json/cancel; " +
+        "wallet WalletBalance /json/walletBalance; " +
         "signed with the fake's partner id and key only)",
     );
     expect(shopping).toMatch(

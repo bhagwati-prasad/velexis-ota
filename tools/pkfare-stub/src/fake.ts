@@ -1,23 +1,27 @@
 // fake.ts: the PKFare fake (X-058; plan §4.15, plan key G1-05 with BM6-02; ADR-0015, ADR-0030 item 10): a plain Node
 // `http` server on the loopback only that answers PKFare's search, pricing, fare rules and extras pricing from the
-// fixtures the recorder wrote (X-056, X-057), for OBE-159's client and the tasks after it, and, since X-064 (plan key
-// BM7-02 without its wallet part, X-076's), PKFare's five order operations from an order store (src/orders.ts). It
-// never invents a PKFare answer: what no recorded file holds and no test scripted is answered with the fake's own
-// error, which carries no PKFare `errorCode`.
+// fixtures the recorder wrote (X-056, X-057), for OBE-159's client and the tasks after it; since X-064 (plan key
+// BM7-02), PKFare's five order operations from an order store (src/orders.ts); and since X-076 (BM7-02's wallet part),
+// WalletBalance and Ticketing's debit from a wallet that a test sets (src/wallet.ts). It never invents a PKFare answer:
+// what no recorded file holds and no test scripted is answered with the fake's own error, which carries no PKFare
+// `errorCode`. One exception (ADR-0015's of 2026-12-30, the owner's word on the wallet): WalletBalance with a wallet
+// set and the B022 of a short wallet answer the documented files of src/documented/ (src/documented.ts), written from
+// PKFare's pages and marked as documentation, until a recording of the same entry replaces each.
 //
 // Every request goes through the same steps:
 //   1. the route: the path must be one that a file of the set recorded (`fixture.path`, src/fixture-set.ts); any other
 //      path, another version's included, gets the fake's 404 `unknown-path`, and a recorded path of an operation the
-//      fake does not serve (WalletBalance, X-076's; ModifyOrderStatus, the sandbox's only, PKF-104) its 501
-//      `not-served`, each naming the path or operation;
+//      fake does not serve (ModifyOrderStatus, the sandbox's only, PKF-104) its 501 `not-served`, each naming the path
+//      or operation;
 //   2. POST only (405), a body of at most MAX_BODY_BYTES (413) that is a JSON object (400);
 //   3. the legacy signature with the fake's own synthetic partner id and key (src/sign-check.ts; PKF-004): a missing
 //      or wrong one gets the fake's 401 `signature-refused`, never PKFare's B003, which no fact gives for this case;
 //   4. an order operation (ORDER_OPERATIONS: PreciseBooking, OrderPricing, Ticketing, OrderDetail, CancelOrder) goes
 //      to the order side (src/orders.ts): its own scripts, per order, and the recorded answer of the order's state,
-//      filled with the order's values. For the four operations of X-058, the operation's script, if a test set one
-//      (`script()`): a recorded file by its scenario, a refusal by code, a slow answer, a time-out or a dropped
-//      connection;
+//      filled with the order's values. WalletBalance (WALLET_OPERATIONS) goes to the wallet (src/wallet.ts), which
+//      counts the read: its script (`scriptWallet()`), played as X-058's, else the answer of the wallet's state. For the
+//      four operations of X-058, the operation's script, if a test set one (`script()`): a recorded file by its
+//      scenario, a refusal by code, a slow answer, a time-out or a dropped connection;
 //   5. otherwise the operation's default file (the file of the manifest entry of the operation's name; AncillaryPricing,
 //      whose entry is missing, answers its one file, the recorded refusal B069), with the status and body as recorded;
 //      an operation without one gets the fake's 501 `no-fixture`, naming it.
@@ -34,10 +38,13 @@
 // 2026-12-16: accepted with the owner's go for wave 87. X-064's additions (the order side's names on the fake, its
 // options and its two errors `no-order-number` and `unknown-order`) are Proposed (lead), made after the owner's go for
 // wave 92 and named in the wave's report, where the owner may change them.
-// 2026-12-23: accepted with the owner's go for wave 93.
+// 2026-12-23: accepted with the owner's go for wave 93. X-076's additions (the wallet's names on the fake, its option
+// `wallet`, the outcome `documented` and the 501 message naming WalletBalance) are Proposed (lead), made after the
+// owner's word of 2026-12-30 and named in the wave's report, where the owner may change them.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { SYSTEM_CLOCK, type FakeClock } from "./clock";
+import { loadDocumentedSet, type DocumentedSet } from "./documented";
 import {
   isOrderOperation,
   isServedOperation,
@@ -60,6 +67,15 @@ import {
 } from "./orders";
 import type { PkfareOperation } from "./record";
 import { hasFakeSignature } from "./sign-check";
+import {
+  createWalletSide,
+  isWalletOperation,
+  WALLET_OPERATIONS,
+  type FakeWallet,
+  type FakeWalletCounts,
+  type WalletOperation,
+  type WalletPlan,
+} from "./wallet";
 
 /** The one interface the fake binds to: the loopback (X-058 step 2). */
 export const FAKE_HOST = "127.0.0.1";
@@ -120,8 +136,11 @@ export interface ScriptOptions {
   readonly times?: number;
 }
 
-/** How a request ended: a recorded or scripted answer, a hold, a drop, or the fake's own error. */
-export type FakeOutcome = "fixture" | "refusal" | "timeout" | "drop" | "fake-error";
+/**
+ * How a request ended: a recorded or scripted answer, a documented answer (src/documented/, X-076), a hold, a drop, or
+ * the fake's own error.
+ */
+export type FakeOutcome = "fixture" | "refusal" | "documented" | "timeout" | "drop" | "fake-error";
 
 /** One request as the fake saw it. Headers and bodies are never kept. */
 export interface FakeRequest {
@@ -157,6 +176,11 @@ export interface PkfareFakeOptions {
   readonly onResponse?: ((request: FakeRequest) => void) | undefined;
   /** The hold of a new order, from its creation (X-064; default DEFAULT_ORDER_HOLD_MS, two hours, PKF-131). */
   readonly orderHoldMs?: number | undefined;
+  /**
+   * The wallet from the start (X-076; as `setWallet`). Default none: WalletBalance answers the recorded B207 and
+   * Ticketing pays without a balance.
+   */
+  readonly wallet?: FakeWallet | undefined;
 }
 
 export interface PkfareFake {
@@ -198,6 +222,23 @@ export interface PkfareFake {
   orderCounts(): FakeOrderCounts;
   /** Empties the store: every order, its scripts and counters, and PreciseBooking's script. Numbers are not reused. */
   resetOrders(): void;
+  // The wallet (X-076; src/wallet.ts).
+  /**
+   * Sets the wallet (replacing its balance): WalletBalance answers it and an accepted Ticketing debits it. Throws a
+   * `TypeError` for a currency that is not three capital letters or an `available` that is not a decimal text of at
+   * most WALLET_DECIMALS decimals, 0 or more.
+   */
+  setWallet(wallet: FakeWallet): void;
+  /** Forgets the balance: WalletBalance answers the recorded B207 again and Ticketing pays without a balance. */
+  clearWallet(): void;
+  /** The wallet (a copy, `available` with exactly WALLET_DECIMALS decimals), or `undefined` while none is set. */
+  wallet(): FakeWallet | undefined;
+  /** WalletBalance's reads, the debits and the refusals of a short balance. */
+  walletCounts(): FakeWalletCounts;
+  /** Forgets the balance, WalletBalance's script and the counts. */
+  resetWallet(): void;
+  /** Sets WalletBalance's script (replacing its current one), played as `script()`'s; `resetWallet` forgets it. */
+  scriptWallet(script: FakeScript, options?: ScriptOptions): void;
 }
 
 /** A PKFare error code a script may name: letters and digits, never `0` (PKFare's success). */
@@ -232,13 +273,12 @@ interface ActiveScript {
 
 /** Why a recorded operation is not served, for the message of its 501 `not-served`. */
 const NOT_SERVED_BECAUSE: Readonly<Partial<Record<PkfareOperation, string>>> = {
-  WalletBalance: "WalletBalance and the wallet are X-076's (the recorded answer is B207 only, PKF-059)",
   ModifyOrderStatus:
     "ModifyOrderStatus works in PKFare's sandbox only (PKF-104); a test changes an order's status with changeOrderStatus (X-064)",
 };
 
-/** The fake's plan for an order operation's request, from the order side's (src/orders.ts). */
-function orderPlan(planned: OrderPlan): Plan {
+/** The fake's plan for an order operation's request, or WalletBalance's, from the order side's or the wallet's. */
+function orderPlan(planned: OrderPlan | WalletPlan): Plan {
   switch (planned.kind) {
     case "respond":
       return {
@@ -329,21 +369,23 @@ function snapshot(record: MutableRequest): FakeRequest {
 export async function createPkfareFake(options: PkfareFakeOptions): Promise<PkfareFake> {
   const clock = options.clock ?? SYSTEM_CLOCK;
   const fixtures = options.fixtures ?? loadFixtureSet(options.fixtureDir);
+  const documented: DocumentedSet = loadDocumentedSet();
   const scripts = new Map<ServedOperation, ActiveScript>();
-  const orderSide = createOrderSide({ fixtures, clock, holdMs: options.orderHoldMs });
+  const walletSide = createWalletSide({ fixtures, documented, wallet: options.wallet });
+  const orderSide = createOrderSide({ fixtures, clock, holdMs: options.orderHoldMs, wallet: walletSide });
   const recorded: MutableRequest[] = [];
   /** Cancels of the held answers and holds. */
   const held = new Set<() => void>();
 
   const servedPaths = (): string => {
-    const served = [...SERVED_OPERATIONS, ...ORDER_OPERATIONS].flatMap((operation) => {
+    const served = [...SERVED_OPERATIONS, ...ORDER_OPERATIONS, ...WALLET_OPERATIONS].flatMap((operation) => {
       const path = fixtures.fixturesOf(operation)[0]?.path;
       return path === undefined ? [] : [`${operation} at ${path}`];
     });
     return served.length === 0 ? "no operation" : served.join(", ");
   };
 
-  const checkScript = (operation: ServedOperation, script: FakeScript): void => {
+  const checkScript = (operation: ServedOperation | WalletOperation, script: FakeScript): void => {
     const own = fixtures.fixturesOf(operation);
     if (own.length === 0) {
       throw new TypeError(`${operation} has no recorded file in the set, so no path of the fake answers it`);
@@ -383,16 +425,20 @@ export async function createPkfareFake(options: PkfareFakeOptions): Promise<Pkfa
     }
   };
 
+  const timesOf = (scriptOptions: ScriptOptions): number | undefined => {
+    const times = scriptOptions.times;
+    if (times !== undefined && (!Number.isInteger(times) || times < 1)) {
+      throw new TypeError("times must be a whole number, 1 or more");
+    }
+    return times;
+  };
+
   const script = (operation: ServedOperation, next: FakeScript, scriptOptions: ScriptOptions = {}): void => {
     if (!isServedOperation(operation)) {
       throw new TypeError(`the fake serves ${SERVED_OPERATIONS.join(", ")} only`);
     }
     checkScript(operation, next);
-    const times = scriptOptions.times;
-    if (times !== undefined && (!Number.isInteger(times) || times < 1)) {
-      throw new TypeError("times must be a whole number, 1 or more");
-    }
-    scripts.set(operation, { script: next, remaining: times });
+    scripts.set(operation, { script: next, remaining: timesOf(scriptOptions) });
   };
 
   const takeScript = (operation: ServedOperation): FakeScript | undefined => {
@@ -431,13 +477,18 @@ export async function createPkfareFake(options: PkfareFakeOptions): Promise<Pkfa
     return answerOf(fixture, delayMs, "fixture");
   };
 
-  const scriptedPlan = (operation: ServedOperation, scripted: FakeScript): Plan => {
+  /** `scripted` played for `operation`; `answer` gives the operation's answer without a script, held `delayMs`. */
+  const scriptedPlan = (
+    operation: ServedOperation | WalletOperation,
+    scripted: FakeScript,
+    answer: (delayMs: number) => Plan,
+  ): Plan => {
     switch (scripted.kind) {
       case "fixture": {
         const fixture = fixtures.fixturesOf(operation).find((f) => f.scenario === scripted.scenario);
         // checkScript made sure it exists; should the set change under a script, the default rule answers.
         return fixture === undefined
-          ? defaultPlan(operation, scripted.delayMs ?? 0)
+          ? answer(scripted.delayMs ?? 0)
           : answerOf(fixture, scripted.delayMs ?? 0, "fixture");
       }
       case "refusal": {
@@ -462,7 +513,7 @@ export async function createPkfareFake(options: PkfareFakeOptions): Promise<Pkfa
         };
       }
       case "slow":
-        return defaultPlan(operation, scripted.delayMs);
+        return answer(scripted.delayMs);
       case "timeout":
         return { kind: "hold", holdMs: scripted.holdMs ?? TIMEOUT_HOLD_MS };
       case "drop":
@@ -487,11 +538,12 @@ export async function createPkfareFake(options: PkfareFakeOptions): Promise<Pkfa
     }
     const operation = route.operation;
     record.operation = operation;
-    if (!isServedOperation(operation) && !isOrderOperation(operation)) {
+    if (!isServedOperation(operation) && !isOrderOperation(operation) && !isWalletOperation(operation)) {
       return fakeError(
         FAKE_ERRORS.notServed,
         `${operation} (${route.path}) is recorded but not served: the fake answers ` +
-          `${SERVED_OPERATIONS.join(", ")} (X-058) and ${ORDER_OPERATIONS.join(", ")} (X-064)` +
+          `${SERVED_OPERATIONS.join(", ")} (X-058), ${ORDER_OPERATIONS.join(", ")} (X-064) and ` +
+          `${WALLET_OPERATIONS.join(", ")} (X-076)` +
           (NOT_SERVED_BECAUSE[operation] === undefined ? "" : `; ${NOT_SERVED_BECAUSE[operation]}`),
       );
     }
@@ -520,8 +572,16 @@ export async function createPkfareFake(options: PkfareFakeOptions): Promise<Pkfa
     if (isOrderOperation(operation)) {
       return orderPlan(orderSide.plan(operation, parsed as Record<string, unknown>));
     }
+    if (isWalletOperation(operation)) {
+      const walletScript = walletSide.read();
+      const walletAnswer = (delayMs: number): Plan => orderPlan(walletSide.answer(delayMs));
+      return walletScript === undefined
+        ? walletAnswer(0)
+        : scriptedPlan(operation, walletScript, walletAnswer);
+    }
     const scripted = takeScript(operation);
-    return scripted === undefined ? defaultPlan(operation, 0) : scriptedPlan(operation, scripted);
+    const answer = (delayMs: number): Plan => defaultPlan(operation, delayMs);
+    return scripted === undefined ? answer(0) : scriptedPlan(operation, scripted, answer);
   };
 
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
@@ -674,6 +734,15 @@ export async function createPkfareFake(options: PkfareFakeOptions): Promise<Pkfa
     order: orderSide.order,
     orderCounts: orderSide.orderCounts,
     resetOrders: orderSide.resetOrders,
+    setWallet: walletSide.setWallet,
+    clearWallet: walletSide.clearWallet,
+    wallet: walletSide.wallet,
+    walletCounts: walletSide.walletCounts,
+    resetWallet: walletSide.resetWallet,
+    scriptWallet: (next: FakeScript, scriptOptions: ScriptOptions = {}) => {
+      checkScript("WalletBalance", next);
+      walletSide.setScript(next, timesOf(scriptOptions));
+    },
     close: () => {
       closing ??= new Promise<void>((resolve, reject) => {
         for (const cancel of held) {

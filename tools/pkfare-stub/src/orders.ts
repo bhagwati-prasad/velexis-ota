@@ -1,19 +1,25 @@
-// orders.ts: the order side of the PKFare fake (X-064; plan §4.10 and §4.15, plan key BM7-02 without its wallet part,
-// which is X-076; ADR-0030 item 10). An order store in memory and the five order operations: PreciseBooking,
+// orders.ts: the order side of the PKFare fake (X-064; plan §4.10 and §4.15, plan key BM7-02, whose wallet part is
+// X-076's, src/wallet.ts; ADR-0030 item 10). An order store in memory and the five order operations: PreciseBooking,
 // OrderPricing, Ticketing, OrderDetail and CancelOrder. src/fake.ts routes their recorded paths here once a request has
-// passed its route, method, body and signature checks (X-058); this file holds no HTTP.
+// passed its route, method, body and signature checks (X-058); this file holds no HTTP. Since X-076 every pay write of
+// Ticketing goes through `pay`, which asks the fake's wallet first.
 //
 // It never invents a PKFare answer. Each answer is a recorded file of X-057's set: the file of the operation and the
 // order's state, filled with the stored order's own values; where the set holds none, the fake's own `no-fixture`
 // error names the gap. The rulings it follows are those of X-064's go note of 2026-12-22 (docs/mvp/plans/
-// foundation-tasks.md, "Note (2026-12-22, the go for wave 92)", point (3)); their letters are cited below.
+// foundation-tasks.md, "Note (2026-12-22, the go for wave 92)", point (3)); their letters are cited below. One
+// exception since X-076 (ADR-0015's of 2026-12-30, the owner's word on the wallet): a wallet too short for the debit
+// answers Ticketing's refusal B022 from its documented file (src/documented/), until a recording of the entry
+// "refusal B022" replaces it.
 //
 //   - The store. An accepted PreciseBooking creates an order: the fake's own number, the amounts of the recorded answer
 //     it served, the status TO_BE_PAID and a hold end on the fake's clock, its creation plus a hold that a test may set,
 //     two hours by default (ruling (c); PKF-131's one observation; PKF-044 stays assumed). After the hold end the fake
 //     does nothing by itself: a test scripts what PKFare does then.
-//   - The states (ruling (d)). Ticketing of a TO_BE_PAID order pays it (ISS_PRC) without a balance, as the sandbox did
-//     while WalletBalance answered B207 (step 4; PKF-127); its second Ticketing answers the recorded B001 (PKF-128).
+//   - The states (ruling (d)). Ticketing of a TO_BE_PAID order pays it (ISS_PRC). With no wallet set it pays without
+//     a balance, as the sandbox did while WalletBalance answered B207 (step 4; PKF-127); with a wallet set (X-076) it
+//     pays only when the wallet covers the answer's `payAmount`, which it then debits once, and a shorter wallet
+//     answers B022 and writes nothing (src/wallet.ts). Its second Ticketing answers the recorded B001 (PKF-128).
 //     CancelOrder of a TO_BE_PAID order cancels it (CNCL, PKF-045); of a cancelled one the recorded B041, of a paid one
 //     the recorded B042 (PKF-129). OrderPricing answers a TO_BE_PAID order; OrderDetail answers the recorded file of
 //     the order's status (TO_BE_PAID, ISS_PRC, ISSED, CNCL). Any other pair has no recorded answer (OrderPricing of a
@@ -48,6 +54,7 @@
 // 2026-12-23: accepted with the owner's go for wave 93.
 import type { FakeClock } from "./clock";
 import { ORDER_OPERATIONS, type FixtureSet, type OrderOperation, type RecordedFixture } from "./fixture-set";
+import type { WalletSide } from "./wallet";
 
 /** The default hold of an order: its creation plus two hours (ruling (c); PKF-131). */
 export const DEFAULT_ORDER_HOLD_MS = 2 * 60 * 60 * 1000;
@@ -150,7 +157,8 @@ export type OrderPlan =
       readonly status: number;
       readonly body: unknown;
       readonly delayMs: number;
-      readonly outcome: "fixture" | "refusal";
+      /** `documented` for an answer of src/documented/ (X-076: the B022 of a short wallet). */
+      readonly outcome: "fixture" | "refusal" | "documented";
       readonly scenario: string | undefined;
       readonly errorCode: string | undefined;
     }
@@ -162,6 +170,12 @@ export type OrderPlan =
     }
   | { readonly kind: "hold"; readonly holdMs: number | undefined }
   | { readonly kind: "drop" };
+
+/** What Ticketing's pay write asks of the fake's wallet (src/wallet.ts; X-076). */
+export type OrderWallet = Pick<WalletSide, "charge" | "refusal">;
+
+/** The answer that replaces Ticketing's when `pay` refuses its write: a short wallet's B022, or a gap. */
+type RefusedPlan = Extract<OrderPlan, { readonly kind: "respond" | "fake-error" }>;
 
 /** What `script()`'s `{ times }` and its kin take. */
 export interface OrderScriptOptions {
@@ -288,7 +302,7 @@ function stringAt(body: unknown, path: BodyPath): string | undefined {
 }
 
 /** The order numbers a recorded answer holds; the first is the recorded order it belongs to. */
-function recordedNumbersOf(fixture: RecordedFixture): string[] {
+function recordedNumbersOf(fixture: Pick<RecordedFixture, "operation" | "body">): string[] {
   const operation = fixture.operation as OrderOperation;
   return (ORDER_NUMBER_PLACES[operation] ?? [])
     .map((path) => stringAt(fixture.body, path))
@@ -406,8 +420,10 @@ export function createOrderSide(options: {
   readonly fixtures: FixtureSet;
   readonly clock: FakeClock;
   readonly holdMs?: number | undefined;
+  /** The fake's wallet (X-076), which Ticketing's pay write asks first. */
+  readonly wallet: OrderWallet;
 }): OrderSide {
-  const { fixtures, clock } = options;
+  const { fixtures, clock, wallet } = options;
   const holdMs = options.holdMs ?? DEFAULT_ORDER_HOLD_MS;
   if (!Number.isInteger(holdMs) || holdMs <= 0) {
     throw new TypeError("orderHoldMs must be a whole number of milliseconds, more than 0");
@@ -626,7 +642,7 @@ export function createOrderSide(options: {
     };
   };
 
-  const noFixture = (message: string, delayMs = 0): OrderPlan => ({
+  const noFixture = (message: string, delayMs = 0): RefusedPlan => ({
     kind: "fake-error",
     error: "noFixture",
     message,
@@ -644,6 +660,50 @@ export function createOrderSide(options: {
     } else {
       order.status = "CNCL";
     }
+  };
+
+  /** The answer of a wallet too short for the debit: the recorded B022 once recorded, else the documented one (X-076). */
+  const shortBalance = (order: StoredOrder): RefusedPlan => {
+    const refusal = wallet.refusal();
+    if (refusal === undefined) {
+      return noFixture(
+        "Ticketing of an order the wallet does not cover has no fixture to answer with: the set records no B022 " +
+          "and no documented file stands for it (the manifest's missing entry refusal B022); the fake invents no " +
+          "PKFare answer",
+      );
+    }
+    return {
+      kind: "respond",
+      status: refusal.status,
+      body: replaceStrings(refusal.body, new Set(recordedNumbersOf(refusal)), order.orderNum),
+      delayMs: 0,
+      outcome: refusal.source === "recorded" ? "fixture" : "documented",
+      scenario: refusal.scenario,
+      errorCode: refusal.errorCode,
+    };
+  };
+
+  /**
+   * Ticketing's pay write (X-076): `answer` is the body the fake would send. An order that is not TO_BE_PAID is neither
+   * debited nor written, so no order is debited twice (the test of `applyWrite`). Otherwise the wallet decides: with no
+   * wallet set, or one that covers the answer's `payAmount` (and falls by it), the write is applied as X-064 applies
+   * it and `undefined` is returned; a short wallet, or a debit the wallet cannot decide, returns the answer that
+   * replaces Ticketing's, and nothing is written.
+   */
+  const pay = (order: StoredOrder, answer: unknown, at: number): RefusedPlan | undefined => {
+    if (order.unrecorded !== undefined || order.status !== TO_BE_PAID) {
+      return undefined;
+    }
+    const currency = order.amounts["currency"];
+    const charged = wallet.charge(typeof currency === "string" ? currency : undefined, answer);
+    if (charged.kind === "gap") {
+      return noFixture(charged.message);
+    }
+    if (charged.kind === "short") {
+      return shortBalance(order);
+    }
+    applyWrite(order, "pay", at);
+    return undefined;
   };
 
   /** Applies a status change to `order` at `at`. */
@@ -831,40 +891,65 @@ export function createOrderSide(options: {
   const planOrder = (order: StoredOrder, operation: PerOrderOperation): OrderPlan => {
     const scripted = takeScript(order.scripts.get(operation), () => order.scripts.delete(operation));
     const time = now();
-    /** The answer the fake would give, with its write applied. */
-    const decided = (): Decision => {
-      const decision = decide(order, operation);
-      if (decision.kind === "answer") {
-        applyWrite(order, decision.write, time);
+    /**
+     * `fixture` filled with the order's values (`own`: its status and amounts too), with `write` applied: a cancel at
+     * once (X-064), a pay through `pay` (X-076), which answers a short wallet or a gap instead and then writes nothing.
+     */
+    const written = (
+      fixture: RecordedFixture,
+      write: Write | undefined,
+      delayMs: number,
+      own: boolean,
+    ): OrderPlan => {
+      if (write !== "pay") {
+        applyWrite(order, write, time);
+        return respond(order, operation, fixture, delayMs, "fixture", own);
       }
-      return decision;
+      const body = fill(order, operation, fixture, own);
+      const refused = pay(order, body, time);
+      return refused === undefined
+        ? {
+            kind: "respond",
+            status: fixture.status,
+            body,
+            delayMs,
+            outcome: "fixture",
+            scenario: fixture.scenario,
+            errorCode: fixture.errorCode,
+          }
+        : { ...refused, delayMs };
     };
-    const answerOf = (decision: Decision, delayMs: number): OrderPlan =>
-      decision.kind === "gap"
+    /** The answer the fake would give, with its write applied. */
+    const decided = (delayMs: number): OrderPlan => {
+      const decision = decide(order, operation);
+      return decision.kind === "gap"
         ? noFixture(decision.message, delayMs)
-        : respond(order, operation, decision.fixture, delayMs, "fixture", true);
+        : written(decision.fixture, decision.write, delayMs, true);
+    };
     switch (scripted?.kind) {
       case undefined:
-        return answerOf(decided(), 0);
+        return decided(0);
       case "slow":
-        return answerOf(decided(), scripted.delayMs);
+        return decided(scripted.delayMs);
       case "fixture": {
         const fixture = scenarioOf(operation, scripted.scenario);
         if (fixture === undefined) {
           // checkScript made sure it exists; should the set change under a script, the answer of the state comes.
-          return answerOf(decided(), scripted.delayMs ?? 0);
+          return decided(scripted.delayMs ?? 0);
         }
-        if (fixture.errorCode === SUCCESS) {
-          applyWrite(order, WRITE_OF[operation], time);
-        }
-        return respond(order, operation, fixture, scripted.delayMs ?? 0, "fixture", false);
+        return written(
+          fixture,
+          fixture.errorCode === SUCCESS ? WRITE_OF[operation] : undefined,
+          scripted.delayMs ?? 0,
+          false,
+        );
       }
       case "refusal":
         return refusalPlan(order, operation, scripted);
       case "timeout":
       case "drop":
         if (scripted.afterWrite === true) {
-          decided();
+          decided(0);
         }
         return scripted.kind === "drop" ? { kind: "drop" } : { kind: "hold", holdMs: scripted.holdMs };
     }

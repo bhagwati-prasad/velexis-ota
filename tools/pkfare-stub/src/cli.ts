@@ -20,6 +20,7 @@ import { defineConfig, env, loadDevEnvFiles, type EnvSource } from "@velexis/con
 import { createPkfareFake, FAKE_HOST, type FakeRequest, type PkfareFake } from "./fake";
 import { ORDER_OPERATIONS, SERVED_OPERATIONS } from "./fixture-set";
 import { RECORD_COMMAND, runRecordCli, type PkfareOperation } from "./record";
+import { WALLET_OPERATIONS } from "./wallet";
 
 /** The port of `pnpm stub:pkfare`: the one `PKFARE_BASE_URL_TEST` names in the `.env.example` files (OBE-159). */
 export const DEFAULT_PKFARE_STUB_PORT = 4950;
@@ -88,10 +89,12 @@ export async function startFakeCli(
       })
       .join(", ");
   const orders = pathsOf(ORDER_OPERATIONS);
+  const wallet = pathsOf(WALLET_OPERATIONS);
   stdout.write(
     `pkfare-stub: listening on ${fake.url} (${fake.fixtures.fixtures.length} recorded files; serves ` +
       `${pathsOf(SERVED_OPERATIONS)}` +
       (orders === "" ? "" : `; orders ${orders}`) +
+      (wallet === "" ? "" : `; wallet ${wallet}`) +
       `; signed with the fake's partner id and key only)\n`,
   );
   return fake;

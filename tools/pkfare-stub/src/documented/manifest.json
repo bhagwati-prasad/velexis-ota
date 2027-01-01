@@ -1,0 +1,23 @@
+{
+  "description": "PKFare answers written by hand from PKFare's own pages under docs/pkfare/, for the cases that PKFare's sandbox could not produce: the wallet (PKF-059, PKF-058). None was recorded. Each stands for a missing entry of tools/pkfare-stub/fixtures/manifest.json until a recording replaces it. The owner's word of 2026-12-30: \"Implement the wallet apis and assume them to be correct for now. I'd recheck them after I move on to product.\"",
+  "fixtures": [
+    {
+      "file": "wallet-balance/main-wallet.json",
+      "operation": "WalletBalance",
+      "case": "success: the main buyer's wallet, VALID, with the fake's own currency and balance",
+      "doc": "docs/pkfare/API Docs/API Reference/Air ticket booking APIs/WalletBalance.md:21-26, 66-135, 183-198",
+      "standsFor": "WalletBalance",
+      "date": "2027-01-01",
+      "facts": ["PKF-059", "PKF-060", "PKF-061"]
+    },
+    {
+      "file": "ticketing/balance-not-enough.json",
+      "operation": "Ticketing",
+      "case": "refused: B022 \"Ticketing failed\" (HTTP 200), the balance is not enough",
+      "doc": "docs/pkfare/API Docs/API Reference/Air ticket booking APIs/Ticketing.md:64, 190-207",
+      "standsFor": "refusal B022",
+      "date": "2027-01-01",
+      "facts": ["PKF-058", "PKF-060"]
+    }
+  ]
+}

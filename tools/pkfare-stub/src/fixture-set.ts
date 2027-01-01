@@ -14,8 +14,8 @@ import { FIXTURE_DIR, findOperation, PKFARE_OPERATIONS, type PkfareOperation } f
 
 /**
  * The operations the fake answers from its recorded files alone (X-058 step 5), each with the scripts of `script()`.
- * The order operations the fake answers from its order store are ORDER_OPERATIONS (X-064); WalletBalance (X-076's)
- * and ModifyOrderStatus (the sandbox's only, PKF-104) get the fake's own error.
+ * The order operations the fake answers from its order store are ORDER_OPERATIONS (X-064); WalletBalance is answered
+ * by the wallet (src/wallet.ts, X-076), and only ModifyOrderStatus (the sandbox's only, PKF-104) gets its own error.
  */
 export const SERVED_OPERATIONS = Object.freeze([
   "Shopping",

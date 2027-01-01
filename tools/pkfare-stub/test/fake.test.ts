@@ -362,8 +362,9 @@ describe("what the fake has no recorded file for (X-058 step 5)", () => {
       expect(error.message).toContain("Shopping at /json/shoppingV10");
     }
     // Since X-064 the five order operations answer from the order side (test/orders.test.ts): PreciseBooking books an
-    // order, and the other four, given no order number, answer the fake's 400. WalletBalance (X-076's) and
-    // ModifyOrderStatus (the sandbox's only, PKF-104) keep the 501 `not-served`, naming why.
+    // order, and the other four, given no order number, answer the fake's 400. Since X-076 WalletBalance answers from
+    // the wallet (the case below: the recorded B207 while no wallet is set; test/wallet.test.ts), and only
+    // ModifyOrderStatus (the sandbox's only, PKF-104) keeps the 501 `not-served`, naming why.
     const orders: Readonly<Record<string, string>> = {
       PreciseBooking: "/json/preciseBooking_V8",
       OrderPricing: "/json/orderPricingV6",
@@ -382,7 +383,6 @@ describe("what the fake has no recorded file for (X-058 step 5)", () => {
       }
     }
     const notServed: Readonly<Record<string, readonly [string, string]>> = {
-      WalletBalance: ["/json/walletBalance", "X-076"],
       ModifyOrderStatus: ["/json/buyer/fake/modifyOrder", "PKF-104"],
     };
     for (const [operation, [path, why]] of Object.entries(notServed)) {
@@ -399,6 +399,20 @@ describe("what the fake has no recorded file for (X-058 step 5)", () => {
     expect(odd.status).toBe(404);
     expect((await fakeError(odd)).message).not.toContain("4111111111111111");
     expect(fake.requests().at(-1)?.path).toBe("/json/XXXXXXXXXXXX1111");
+  });
+
+  it("[X-076 AC1] WalletBalance, no longer the 501 `not-served`, answers at its recorded path the recorded B207 while no wallet is set", async () => {
+    const fake = await startFake();
+    const response = await post(fake, "/json/walletBalance", signed());
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(recorded("wallet-balance/wallet-not-activated.json").body);
+    expect(fake.requests().at(-1)).toMatchObject({
+      operation: "WalletBalance",
+      outcome: "fixture",
+      scenario: "wallet-not-activated",
+      errorCode: "B207",
+      status: 200,
+    });
   });
 
   it("[X-058 AC1] takes a POST with a JSON object of a bounded size on a served path, and answers its own error otherwise", async () => {
