@@ -52,9 +52,9 @@
  * PKF-009): every PKFare request carries `authentication: { partnerId, sign }` in its body, `sign` being the MD5 of the
  * partner id and the partner key, which is worth as much as the key. The whole `authentication` object, `sign`,
  * `partnerId` and `partnerKey` are censored at the top level and one level down (a body logged as the value of a key).
- * The PKFare client logs no body; these paths are the safety net. Proposed (lead), made after the owner's go for wave 80
- * and named in the wave's report, where the owner may change it: the four keys and their two depths, the partner id
- * among them. 2026-12-03: accepted with the owner's go for wave 81.
+ * The PKFare client and the platform's balance gateway (PBE-083) log no body; these paths are the safety net. Proposed
+ * (lead), made after the owner's go for wave 80 and named in the wave's report, where the owner may change it: the four
+ * keys and their two depths, the partner id among them. 2026-12-03: accepted with the owner's go for wave 81.
  *
  * PreciseBooking's travel document numbers (OBE-169; ota/docs/suppliers/pkfare-facts.md PKF-134; the owner's answer
  * of 2026-12-22, "Log redaction (Recommended)"): every PKFare booking request carries each passenger's document number

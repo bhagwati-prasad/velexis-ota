@@ -32,7 +32,9 @@
 //   `credentials.verify` with CredentialsVerifyProcessor of `CredentialSubmissionsModule.forWorker()`, PBE-052), the
 //   verifier of the OTA's own Amadeus credentials (AmadeusCredentialsVerifier, PBE-053), which registers itself for
 //   `amadeus` in that module's one registry, and the `amadeus.pool_level` handler of the `platform-maintenance`
-//   processor (PoolLevelScheduler), in a module of its own, so the worker gets none of the admin's services.
+//   processor (PoolLevelScheduler), in a module of its own, so the worker gets none of the admin's services. Since
+//   PBE-083 it also holds the PKFare balance read (PkfareBalanceGateway, one WalletBalance request), for the worker's
+//   verification of a Velexis PKFare account (PBE-084) and wallet watch (PBE-087), which are to call it.
 //
 // It uses the global CommonModule (Clock, IdGenerator, PLATFORM_DB, EnvelopeService; AccountAuthStates in the API),
 // RedisModule (InvalidationPublisher), AuditModule and NotificationsModule (the ops alert of the pool level; in the API
@@ -53,6 +55,7 @@ import { AmadeusOfficesService } from "./amadeus-offices.service";
 import { ConnectionsController, SuppliersPageController } from "./connections.controller";
 import { ConnectionsService } from "./connections.service";
 import { LiveOfficeService } from "./live-office.service";
+import { PkfareBalanceGateway } from "./pkfare-balance.gateway";
 import { PoolLevelScheduler } from "./pool-level.scheduler";
 import { SupplierConnectionsRepository } from "./supplier-connections.repository";
 import { SupplierRegistryRepository } from "./supplier-registry.repository";
@@ -83,14 +86,16 @@ const REPOSITORIES = [
 
 /**
  * The worker's part of SupplierConnectionsModule (`SupplierConnectionsModule.forWorker()`): the verification
- * processor of `platform-connections`, the token check it calls, the `amadeus` credential verifier and the
- * `amadeus.pool_level` handler.
+ * processor of `platform-connections`, the token check it calls, the `amadeus` credential verifier, the
+ * `amadeus.pool_level` handler and the PKFare balance read (PkfareBalanceGateway, PBE-083), which the worker's PKFare
+ * verification (PBE-084) and wallet watch (PBE-087) are to call.
  */
 @Module({
   imports: [AuditModule, NotificationsModule, QueuesModule, CredentialSubmissionsModule.forWorker()],
   providers: [
     ...REPOSITORIES,
     AmadeusOAuthGateway,
+    PkfareBalanceGateway,
     VerificationProcessor,
     AmadeusCredentialsVerifier,
     PoolLevelScheduler,

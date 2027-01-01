@@ -1099,6 +1099,26 @@ describe("PKFare's partner id, partner key and sign (OBE-159)", () => {
     });
     expect(body).toEqual(snapshot);
   });
+
+  it("logs the platform's WalletBalance body, the credentials object alone, whole or under a key, without the partner id or the sign [PBE-083]", () => {
+    // PBE-083's balance gateway sends exactly this body; OBE-159's paths cover it, so no path is added for it.
+    const { logger, sink } = testLogger();
+    const body = { authentication: { partnerId, sign } };
+    const snapshot = structuredClone(body);
+
+    logger.info(body, "pkfare.wallet_balance");
+    logger.warn({ request: body, operation: "WalletBalance" }, "pkfare.wallet_balance");
+
+    const text = sink.lines.join("\n");
+    for (const secret of [partnerId, partnerKey, sign, TEST_BEARER_TOKEN]) {
+      expect(text).not.toContain(secret);
+    }
+    const [whole, nested] = sink.records();
+    expect(whole?.["authentication"]).toBe(REDACT_CENSOR);
+    expect(nested?.["request"]).toEqual({ authentication: REDACT_CENSOR });
+    expect(nested?.["operation"]).toBe("WalletBalance");
+    expect(body).toEqual(snapshot);
+  });
 });
 
 /** PreciseBooking's travel document number paths (OBE-169): the passengers' `cardNum` at three depths. */

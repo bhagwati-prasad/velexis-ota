@@ -65,7 +65,7 @@ flowchart TB
 
 ### 2.3 Inside a module
 
-As [`conventions.md` §2](../../docs/mvp/conventions.md#2-nestjs-backends): `*.controller.ts` (HTTP only, bound to an OpenAPI `operationId`), `*.service.ts` (use case and transaction), `*.repository.ts` (Kysely on `platformDb`, schema-qualified `platform.*`), `*.mapper.ts`, `*.processor.ts` (BullMQ), `*.gateway.ts` (Stripe, Amadeus token check, DNS, SMTP). External calls never run inside an open transaction.
+As [`conventions.md` §2](../../docs/mvp/conventions.md#2-nestjs-backends): `*.controller.ts` (HTTP only, bound to an OpenAPI `operationId`), `*.service.ts` (use case and transaction), `*.repository.ts` (Kysely on `platformDb`, schema-qualified `platform.*`), `*.mapper.ts`, `*.processor.ts` (BullMQ), `*.gateway.ts` (Stripe, Amadeus token check, the PKFare balance read of PBE-083, DNS, SMTP). External calls never run inside an open transaction.
 
 ## 3. Request pipeline
 
@@ -251,6 +251,7 @@ Platform-only keys: `vx:idem:*` (idempotency, 24 h), `vx:stripe:sub:<sub_…>:lo
 |---|---|---|
 | Stripe (Velexis account) | Billing (customers, Checkout, Customer Portal, subscriptions, invoices), Connect OAuth and account retrieval, balance transactions for settlements, verification of OTA API keys | Node SDK with `apiVersion` pinned in code; an idempotency key on every POST (`<purpose>:<row id>`); 10 s timeout; webhooks verified on the raw body and stored in `stripe_events` before processing |
 | Amadeus | OAuth token request only, to verify the Velexis shared credentials and OTA-owned credentials | `POST {baseUrl}/v1/security/oauth2/token` with `client_credentials`; the token is discarded; 10 s timeout. Flight APIs are called by the OTA backend only. |
+| PKFare | WalletBalance only: the balance of Velexis's main PKFare wallet (`PkfareBalanceGateway`, PBE-083), for the verification of a Velexis PKFare account (PBE-084) and the wallet watch (PBE-087), which are to call it | `POST {baseUrl}/json/walletBalance` with the body `{"authentication":{"partnerId":…,"sign":…}}`; the sign (the MD5 of the partner id and the partner key, PKF-004) is worth as much as the key: built at send time, never logged, stored or returned; 10 s timeout for connection and body; redirects never followed; at most 64 KiB of the answer read. Outcomes `balance` (the available balance as a decimal text of at most 2 decimals, and its currency), `rejected` (a redirect, a 4xx other than 408 and 429, B002, B003, B207, an answer it cannot read) and `unavailable` (5xx, 408, 429, a timeout, a network error, another code), with PKFare's code kept on a refusal by code. Tested on the WalletBalance answer written from PKFare's page (X-076) by the owner's word of 2026-12-30, which the owner rechecks before production; in a deployed environment PKFare's sandbox answers B207 (PKF-059), so the pilot's PKFare bookings paid from the wallet wait (the owner's answer of 2027-01-01, "Run the rest, wallet waits (Recommended)"). Every other PKFare API is called by the OTA backend only. |
 | DNS | Custom domain verification | `node:dns` `Resolver` with `DNS_RESOLVERS` (public resolvers, not the VM's cache) |
 | SMTP | Platform e-mails | Nodemailer; Mailpit in development ([ADR-0017](../../docs/mvp/adr/0017-email-documents-storage.md)) |
 | Caddy | TLS `ask` | `GET 127.0.0.1:3100/internal/tls/ask?domain=` |
