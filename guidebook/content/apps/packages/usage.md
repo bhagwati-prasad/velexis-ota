@@ -317,8 +317,9 @@ takes it for a card number; a sequence per fake, never reused), the recorded ans
 and a hold end on the fake's clock (two hours by default, `orderHoldMs`; how long PKFare holds an unpaid order is
 assumed, PKF-044), after which the fake does nothing by itself. OrderPricing, Ticketing, OrderDetail and CancelOrder
 answer by the order's state: Ticketing pays an unpaid order without a balance, as the sandbox did while WalletBalance
-answered B207 (since X-076, 2027-01-01, so while no wallet is set; with a wallet set it pays only when the wallet covers
-the answer's `payAmount`, which it debits, and a shorter balance gets the documented B022, below), and a paid one gets the recorded B001 where PKFare's pages give B024; CancelOrder cancels an unpaid order
+answered B207 (since X-076, 2027-01-01, so while no wallet is set; with a wallet set it pays only when the wallet
+covers the answer's `payAmount`, which it debits, and a shorter balance gets the documented B022, below), and a paid
+one gets the recorded B001 where PKFare's pages give B024; CancelOrder cancels an unpaid order
 and answers the recorded B042 for a paid one and B041 for a cancelled one; a state the set holds no answer for gets
 `no-fixture`. The fake writes the order's number, status, amounts, hold end (`lastTktTime`) and paid time over the
 recorded ones and keeps every other member as recorded and scrubbed; the recorded order numbers stay in the fixtures, so
@@ -341,11 +342,12 @@ accepted with the owner's go for wave 93.
 wallet part) gives the fake a balance, in a currency, that a test sets (the option `wallet` of `createPkfareFake`, or
 `fake.setWallet({ currency, available })`; `fake.clearWallet()`, `fake.wallet()`, `fake.walletCounts()` with `reads`,
 `debits` and `refusals`, `fake.resetWallet()` and `fake.scriptWallet`), answers WalletBalance at its recorded path
-`/json/walletBalance` and decides every pay write of Ticketing. With no wallet set (the default, and the
-stack's and `pnpm stub:pkfare`'s, which have no option for one) WalletBalance answers the recorded B207 and
-Ticketing pays without a balance, as before. With a wallet set, WalletBalance answers `wallet-balance/main-wallet.json`
-of `src/documented/` (`repo:tools/pkfare-stub/src/documented/README.md`) filled with it (its currency; `availableBalance`,
-`withdrawableBalance` and `cashBalance` the balance; the credit, temporary credit and deposit balances 0), and Ticketing
+`/json/walletBalance` and decides every pay write of Ticketing. With no wallet set (the default, and the end-to-end
+stack's and `pnpm stub:pkfare`'s, which have no option for one) WalletBalance answers the recorded B207 and Ticketing
+pays without a balance, as before. With a wallet set, WalletBalance answers `wallet-balance/main-wallet.json` of
+`src/documented/` (`repo:tools/pkfare-stub/src/documented/README.md`) filled with it (its currency;
+`availableBalance`, `withdrawableBalance` and `cashBalance` the balance; the credit, temporary credit and deposit
+balances 0), and Ticketing
 of a `TO_BE_PAID` order debits the answer's `payAmount`, once per order and in whole minor units (`WALLET_DECIMALS`, 2),
 when the wallet covers it (an equal balance pays and leaves `"0.00"`); a shorter balance gets the documented
 `ticketing/balance-not-enough.json`, `{ "errorCode": "B022", "errorMsg": "Ticketing failed" }` with HTTP 200, and the
@@ -364,9 +366,10 @@ of that entry exists the fake answers the recording, and `test/documented.test.t
 until the lead's records step removes it. They are assumed correct by the owner's word of 2026-12-30 ("Implement the
 wallet apis and assume them to be correct for now. I'd recheck them after I move on to product."), with the fake's
 assumptions where the pages are silent (gaps G4, G5, G16, G20, G22 and G23 of the folder's README, among them that
-`availableBalance` alone covers an order and is debited, the debit is `payAmount`, an equal balance pays, after B022 the order stays
-unpaid), and the owner rechecks them before production: PKF-017 and PKF-060 are "assumed; money path" and block going
-live, and PKF-061 and the questions Q17, Q24, Q25, Q51 and Q53 are in that recheck. By the owner's answer of 2027-01-01,
+`availableBalance` alone covers an order and is debited, the debit is `payAmount`, an equal balance pays, after B022
+the order stays unpaid), and the owner rechecks them before production: PKF-017 and PKF-060 are "assumed; money path"
+and block going live, and PKF-061 and the questions Q17, Q24, Q25, Q51 and Q53 are in that recheck. By the owner's
+answer of 2027-01-01,
 "Yes, same as the wallet (Recommended)", OBE-180 adds an AncillaryPricing answer with extras to the same folder, marked
 the same way; none is there yet. `repo:tools/pkfare-stub/test/wallet.test.ts` (21 tests) and
 `repo:tools/pkfare-stub/test/documented.test.ts` (13) prove it, reading only the package's own files; two pinned
@@ -532,10 +535,11 @@ later that day, "ok, continue with wave 99.". As the lead reads it, Proposed (le
 2026-12-30 and named in the wave's report, where the owner may change it: "product" is production; "the wallet apis"
 are WalletBalance and Ticketing's refusal B022 for a short balance, which the fake now answers from files written from
 PKFare's own pages and marked as documentation, assumed correct until a recording replaces them (ADR-0015's exception of
-2026-12-30; the fake's wallet, above); the word is the input that the go for wave 96 of 2026-12-27 ("Go when an input arrives
-(Recommended)") waits for, and "Continue the waves" carries it to the waves that the wallet held, from wave 99, the owner's name for the first of them; and "I
-record it myself" stays who records, now as the owner's recheck before production. So "X-076 and everything after it
-wait for the wallet and B022" and the start on the recorded balance alone no longer hold for the build. 2027-01-01: to
+2026-12-30; the fake's wallet, above); the word is the input that the go for wave 96 of 2026-12-27 ("Go when an input
+arrives (Recommended)") waits for, and "Continue the waves" carries it to the waves that the wallet held, from wave
+99, the owner's name for the first of them; and "I record it myself" stays who records, now as the owner's recheck
+before production. So "X-076 and everything after it wait for the wallet and B022" and the start on the recorded
+balance alone no longer hold for the build. 2027-01-01: to
 the lead's questions the owner chose "Run the rest, wallet waits (Recommended)" (header "Pilot": the pilot runs
 everything else, and its PKFare bookings paid from the wallet wait until PKFare's sandbox wallet works or production is
 set up) and "Yes, same as the wallet (Recommended)" (header "Bags, seats": OBE-180 joins the waves, its AncillaryPricing

@@ -141,7 +141,7 @@
       "group": "pkfare",
       "kind": "db",
       "term": "documented-answer",
-      "detail": "Since X-076 (2027-01-01): `wallet-balance/main-wallet.json` and `ticketing/balance-not-enough.json` with their `manifest.json` and README, written by hand from PKFare's pages (`WalletBalance.md`, `Ticketing.md`), headers `\"source\": \"documentation\"`, no signature or time, the fake's own values (USD, 2500.75), never a page sample. Each stands for a missing entry of `fixtures/manifest.json` until a recording replaces it; assumed correct by the owner's word of 2026-12-30 and rechecked by the owner before production."
+      "detail": "Since X-076 (2027-01-01): `wallet-balance/main-wallet.json` and `ticketing/balance-not-enough.json` with their `manifest.json` and README, written by hand from PKFare's pages (`WalletBalance.md`, `Ticketing.md`), headers `\"source\": \"documentation\"`, no signature or time, only members the page names, with the page's stated values or the fake's own (USD, 2500.75), never a page sample. Each stands for a missing entry of `fixtures/manifest.json` until a recording replaces it; assumed correct by the owner's word of 2026-12-30 and rechecked by the owner before production."
     },
     {
       "id": "pwcfg",

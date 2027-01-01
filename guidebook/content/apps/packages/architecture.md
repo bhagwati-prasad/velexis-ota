@@ -289,9 +289,10 @@ e2e-run-states
   expects none to connect: each refuses or gives no answer within 1.5 s), and `pnpm stub:pkfare` refuses production too; it accepts only its own synthetic partner id
   and key (`FAKE_PARTNER_ID`, `FAKE_PARTNER_KEY`, no PKFare values), compares the `sign` in constant time, and neither
   its request log nor its terminal lines keep a header, a body, a partner id or a sign (since X-076 so never a balance
-  either). Its [[documented-answer]]s hold the fake's own values, never a page's sample, and `documented.test.ts` scans
-  them for a card number, a key or signature shape, an e-mail address, an order number and the fake's credentials. `pkfare:record` refuses CI,
-  production and any host but PKFare's sandbox, and searches what it writes for every credential, signature, document
+  either). Its [[documented-answer]]s hold the fake's own values, never a page's sample, and `documented.test.ts`
+  scans them for a card number, a key or signature shape, an e-mail address, an order number and the fake's
+  credentials. `pkfare:record` refuses CI, production and any host but PKFare's sandbox, and searches what it writes
+  for every credential, signature, document
   and card number.
 - **Supply chain.** Exact versions; GitHub Actions pinned to commit SHAs with a tag comment; [[check-no-hardcoded-hosts]]
   keeps service locations in configuration.
