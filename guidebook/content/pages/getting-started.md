@@ -213,7 +213,10 @@ asks Penalty and keeps its texts as the fare rules. Since OBE-169 (2026-12-22) a
 PreciseBooking on the fake, with Velexis's contact from the root `.env.local` (`PKFARE_CONTACT_EMAIL` and
 `PKFARE_CONTACT_PHONE`, for which the root `.env.example` holds placeholders; without both the completion answers `424
 SUPPLIER_NOT_CONFIGURED`), and the booking stays `pending` with its card hold until OBE-170 brings PKFare's Check
-payable. Since OBE-165 (2026-12-18) that price is
+payable (2027-01-02: OBE-170 has merged, and Check payable sends OrderPricing and then WalletBalance; your fake has no
+wallet, so WalletBalance answers PKFare's recorded B207 and the booking still stays `pending`, with the staff alert
+`order_not_payable`; only a test sets a wallet, and reaches a captured booking or a released order). Since OBE-165
+(2026-12-18) that price is
 sent only when the account also names the offers' currency as its wallet currency (`wallet_currency`, `USD` for the
 fake's recorded answers), else it answers `424 SUPPLIER_NOT_CONFIGURED` with nothing sent, and the priced offer stores
 PKFare's expected debit, which no answer returns. With `E2E_WITH_OTA=1` the end-to-end

@@ -184,7 +184,11 @@ the owner's to set. No open case can arise on the stub yet: the cases come from 
 adds a row before OBE-169 to OBE-174, so every OTA sees the empty text today ([[open-case]]). 2026-12-22: since
 OBE-169 a checkout of a source paid from a supplier balance writes such a row, locally and in tests only, but no case
 arises from it yet: its booking stays `pending` with nothing captured until OBE-170, and the mark of an order whose
-answer was lost is OBE-173's. The page is OADR-0020
+answer was lost is OBE-173's. 2027-01-02: since OBE-170 a PKFare completion whose Check payable answers `payable` is
+captured and confirmed, and until OBE-172 its ticketing request fails: money captured without a ticket, which the
+watchdog (OBE-175) marks as a case; only a test that sets the fake's wallet gets there, since the local fake and the
+e2e stack have none (WalletBalance answers B207 and the booking stays `pending`), so the page still shows the empty
+text locally. The page is OADR-0020
 item 9 in the part OAD-027 builds, accepted with the owner's go for wave 81 on 2026-12-03; the page's words, the menu
 entry last under Operations, a deadline equal to now counting as overdue, the order (nearest deadline, then earliest
 opening, then booking id) and a kind or state it does not know shown as the API's own value are Proposed (lead), made

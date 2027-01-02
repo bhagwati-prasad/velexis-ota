@@ -127,7 +127,7 @@
       "to": "pg",
       "label": "T2 record: booking confirmed, children, order_snapshot, booking_events, guest token, outbox, checkout completed",
       "kind": "call",
-      "note": "Since OBE-142 Check payable runs first, through the ingestion engine: only `payable` reaches this record step and the capture (the Amadeus adapter answers it from the created order, with no request). Any other outcome: no record, no capture, no void; the booking stays pending with a staff alert, 504 SUPPLIER_TIMEOUT."
+      "note": "Since OBE-142 Check payable runs first, through the ingestion engine: only `payable` reaches this record step and the capture (the Amadeus adapter answers it from the created order, with no request). Any other outcome: no record, no capture, no void; the booking stays pending with a staff alert, 504 SUPPLIER_TIMEOUT. Since OBE-170 (2027-01-02) refused, higher_amount and balance_short release the order (the source's Cancel or release: Amadeus's DELETE, PKFare's CancelOrder), void the hold and fail the booking, 502 SUPPLIER_ERROR; only unknown, or a release that fails, stays pending. A source paid from a supplier balance (PKFare) is asked with the stored expected debit and the time asked, and its payable order pricing is written on its order row in this T2."
     },
     {
       "from": "api",

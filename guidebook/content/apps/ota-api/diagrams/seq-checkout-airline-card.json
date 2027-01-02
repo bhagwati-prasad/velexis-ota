@@ -135,7 +135,7 @@
       "to": "pg",
       "label": "T2 booking ticketed, payment captured (airline.charged) only when every ticket came back; otherwise payment stays processing, ticketing manual_review, 201 with warning TICKETING_MANUAL_REVIEW",
       "kind": "call",
-      "note": "Since OBE-142 Check payable runs first, through the ingestion engine: only `payable` (the Amadeus adapter's answer from the created order, with no request) reaches this step. Any other outcome: nothing recorded or captured, the booking stays pending with a staff alert, 504 SUPPLIER_TIMEOUT."
+      "note": "Since OBE-142 Check payable runs first, through the ingestion engine: only `payable` (the Amadeus adapter's answer from the created order, with no request) reaches this step. Any other outcome: nothing recorded or captured, the booking stays pending with a staff alert, 504 SUPPLIER_TIMEOUT. Since OBE-170 (2027-01-02) refused, higher_amount and balance_short release the order and fail the booking, 502 SUPPLIER_ERROR, with nothing voided (an airline-card payment has nothing to void); only unknown, or a release that fails, stays pending."
     },
     {
       "from": "api",

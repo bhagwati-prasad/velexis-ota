@@ -256,7 +256,10 @@ conformance suite and the merged search of two sources
 (`repo:ota/backend/test/integration/supply/conformance-pkfare.int.test.ts`,
 `repo:ota/backend/test/integration/supply/merged-search.int.test.ts`), since OBE-169 (2026-12-22) the PKFare order on
 the fake's order side (`repo:ota/backend/test/integration/supply/pkfare-one-order-per-checkout.int.test.ts`,
-`repo:ota/backend/test/integration/supply/pkfare-price-reference-once.int.test.ts`), and since OBE-167 (2026-12-23)
+`repo:ota/backend/test/integration/supply/pkfare-price-reference-once.int.test.ts`), since OBE-170 (2027-01-02) its
+Check payable and the release on the fake's wallet
+(`repo:ota/backend/test/integration/supply/pkfare-capture-needs-payable-order.int.test.ts`), and since OBE-167
+(2026-12-23)
 the load test's PKFare side (`repo:ota/backend/test/load/search-load.mjs`), and the
 module's own test is `repo:packages/testing/test/integration/pkfare.int.test.ts`. Proposed (lead), made after the
 owner's go for wave 87 and named in the wave's report, where the owner may change it: the names of the module's exports,
@@ -375,7 +378,10 @@ the same way; none is there yet. `repo:tools/pkfare-stub/test/wallet.test.ts` (2
 `repo:tools/pkfare-stub/test/documented.test.ts` (13) prove it, reading only the package's own files; two pinned
 expectations changed by design, `fake.test.ts`'s WalletBalance row of the `501` table, now its own case expecting the
 recorded B207, and `cli.test.ts`'s listening line, which gains `wallet WalletBalance /json/walletBalance`.
-`@velexis/testing/pkfare` does not pass the wallet's methods through yet (OBE-170's Files). Proposed (lead), made after
+`@velexis/testing/pkfare` does not pass the wallet's methods through yet (OBE-170's Files; 2027-01-02: since OBE-170,
+merged in wave 100, it passes the six through, `setWallet`, `clearWallet`, `wallet`, `walletCounts`, `resetWallet` and
+`scriptWallet`, with the types `FakeWallet` and `FakeWalletCounts`, and the OTA API's Check payable is proven against
+the wallet). Proposed (lead), made after
 the owner's word of 2026-12-30 and named in the wave's report, where the owner may change it: the folder
 `src/documented/`, its files, manifest and markings; the names; the recorded B207 while no wallet is set; the balances
 filled and the one debited; the debit of `payAmount`; that an equal balance pays; that another currency is a gap; the
@@ -545,7 +551,22 @@ everything else, and its PKFare bookings paid from the wallet wait until PKFare'
 set up) and "Yes, same as the wallet (Recommended)" (header "Bags, seats": OBE-180 joins the waves, its AncillaryPricing
 answer with extras marked as documentation until a recording replaces it, in wave 100). Wave 99 then merged X-076
 (`06558f03`, the fake's wallet) and PBE-083 (`b26c6f80`, the platform's PKFare balance gateway, one WalletBalance read,
-[[app:platform-api]]), both done, and OBE-170, PBE-084 and OBE-180 are ready. The word accepts no proposal. PKFare's
+[[app:platform-api]]), both done, and OBE-170, PBE-084 and OBE-180 are ready. 2027-01-01, for wave 100: to the lead's
+questions the owner chose "Add all three files (Recommended)" (header "Wallet check": OBE-170 also changes the shared
+supplier interface, with three optional members so that Amadeus and every other caller stay as they are, and the
+priced offers' repository, with one read of the stored debit and its own test), "Not active, with reason
+(Recommended)" (header "Wallet B207"; the option's text, the lead's, says that when PKFare answers PBE-084's balance
+read with B207 the account stays pending verification with the reason "wallet not activated", is never marked as
+having invalid credentials and stores no wallet currency, and that a verification after PKFare switches the wallet on
+makes it active) and "Keep both docs (Recommended)" (header "PBE-084 docs": PBE-084 updates the platform's
+architecture and data-model docs in the same change); no text was typed under Other. 2027-01-02: wave 100 merged
+OBE-170 (`96eb3c67`, `c1dea655`, `73f8ca8e` and `c8930cd8`, [[app:ota-api]]: the PKFare adapter's Check payable, one
+OrderPricing against the expected debit stored on the re-priced offer with the hold still open and one WalletBalance
+read that must cover that debit, tested against the fake's documented answer, and the release of a refused order with
+one CancelOrder, the booking failed and the card hold voided), done; PBE-084 and OBE-180 stopped before their merges
+and stay todo (PBE-084 on a test outside its Files, OBE-180 with its work not committed when its build ran out of its
+session), so "Not active, with reason" and the AncillaryPricing answer with extras are not built yet; OBE-171 is
+ready. The word accepts no proposal. PKFare's
 answer to the message, whether and when PKFare activates the wallet or AncillaryPricing, and what PKFare does with an
 order after B022 stay open, and PKFare's sandbox still answers WalletBalance with B207.
 
