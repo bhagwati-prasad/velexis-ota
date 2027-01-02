@@ -2,7 +2,7 @@
 
 Velexis is a multi-tenant online travel agency (OTA) platform. A person signs up on the Velexis **portal**, subscribes to a plan and gets their own **OTA** (a tenant). The OTA sells flights from **Amadeus Enterprise** to its customers through a hosted **storefront**, or its own frontend built with the Velexis **JS SDK**, and runs its operations in the **OTA admin**. This repository holds the whole system: six components in two groups, the SDK, shared libraries, deployment files, and the planning and reference documents.
 
-**Status:** 452 of the plans' 549 tasks were done on 2027-01-01 (548 tasks since X-077 of 2026-12-27, which the lead added at the owner's request and which merged on 2026-12-28; 549 since X-078 of 2026-12-28, which the lead added at the owner's request and which merged on 2026-12-29; X-076 and PBE-083 merged in wave 99 on 2027-01-01); milestone M7 is built before the launch and M8 after it, and `node tools/plan-lint/plan-lint.mjs` prints the live count ([`AGENTS.md`](AGENTS.md) §1). The application directories below are created by the M0 tasks.
+**Status:** 453 of the plans' 549 tasks were done on 2027-01-02 (548 tasks since X-077 of 2026-12-27, which the lead added at the owner's request and which merged on 2026-12-28; 549 since X-078 of 2026-12-28, which the lead added at the owner's request and which merged on 2026-12-29; X-076 and PBE-083 merged in wave 99 on 2027-01-01; OBE-170 merged in wave 100 on 2027-01-02); milestone M7 is built before the launch and M8 after it, and `node tools/plan-lint/plan-lint.mjs` prints the live count ([`AGENTS.md`](AGENTS.md) §1). The application directories below are created by the M0 tasks.
 
 ## Where to start
 
