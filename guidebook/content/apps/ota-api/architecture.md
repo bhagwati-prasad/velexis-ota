@@ -698,59 +698,60 @@ PKFare message's points (among them Q10, Q42, Q43 and whether PreciseBooking tak
 country other than China), drafted and not sent until the owner says so (2026-12-25: the message is recorded as sent by the owner's answer "Sent already"; the day it went is not known).
 
 Since OBE-170 (2027-01-02, merged in wave 100; multi-supplier plan §4.9, step 4 of the flow, and §4.10, money rule 3,
-plan key BM7-04; A21; OADR-0020 items 4 and 6, proposed; `repo:ota/docs/architecture-booking.md` §10) a created PKFare
-order is paid for only once PKFare confirms it payable. For a source paid from a supplier balance the completion asks
-[[check-payable]] with, beside the created order, the re-priced offer's stored expected debit and its currency
-(OBE-165's columns, read by `PricedOffersRepository.expectedDebitOf`) and the time it asked (`askedAt`): three
-optional members of the supplier interface (`supply/interface/adapter.ts`), by the owner's answer "Add all three files
-(Recommended)" of 2027-01-01 (header "Wallet check"), so the Amadeus adapter and every other caller stay as they are.
-The PKFare adapter's Check payable (`repo:ota/backend/src/supply/adapters/pkfare/check-payable-call.ts`) sends
-OrderPricing V6 (`/json/orderPricingV6`, within 30 s) once: B026 and B115 are `refused`; every other code, a lost
-answer or one it cannot read `unknown`; on code 0 the hold end is the earliest `lastTktTime` of the answer's flights
-(none `unknown`, at or before the time asked `refused`) and the amount is read by OBE-165's rule, exactly (another
-currency `unknown`, above the expected debit `higher_amount`). Only after a payable OrderPricing it sends
-WalletBalance (`/json/walletBalance`, within 15 s, a read that the client's table gains) once per completion: B207 and
-every other code `unknown`; exactly one main wallet, else `unknown`; a status other than VALID (compared without case)
-or an `availableBalance` below the expected debit `balance_short`; another currency `unknown`; else `payable`, with
-what OrderPricing priced. A query without the expected debit or the time asked sends nothing and is `unknown`. On
-`payable` the record step's transaction also writes the order pricing on the booking's order row
-(`SupplierOrdersRepository.recordOrderPricing`: `order_priced_at`, the time asked, `order_priced_amount`, `currency`,
-`hold_ends_at` and `expected_debit_amount`), and the capture follows. `refused`, `higher_amount` and `balance_short`
-release the order, for every source, through the engine's Cancel or release with the created order's number: for
-PKFare one CancelOrder (`repo:ota/backend/src/supply/adapters/pkfare/cancel-order-call.ts`, `/json/cancel`, within 30
-s: 0 and B041 `cancelled`, B010 and B037 `order_not_found`, B009 and B042 `refused`, the rest `unknown`). A release
-answered `cancelled` or `order_not_found` voids the card hold (never an airline-card payment's), fails the booking
-with `SUPPLIER_REJECTED` and answers `502 SUPPLIER_ERROR` in neutral words, with no staff alert of its own
+plan key BM7-04; A21; OADR-0020 items 4 and 6, proposed; `repo:ota/docs/architecture-booking.md` §10) the card hold of
+a created PKFare order is captured only once PKFare confirms the order payable. For a source paid from a supplier
+balance the completion asks [[check-payable]] with, beside the created order, the re-priced offer's stored expected
+debit and its currency (OBE-165's columns, read by `PricedOffersRepository.expectedDebitOf`) and the time it asked
+(`askedAt`), two optional members of the query, whose `payable` answer gains a third, `orderPricing`
+(`supply/interface/adapter.ts`), by the owner's answer "Add all three files (Recommended)" of 2027-01-01 (header
+"Wallet check"), so the Amadeus adapter and every other caller stay as they are. The PKFare adapter's Check payable
+(`repo:ota/backend/src/supply/adapters/pkfare/check-payable-call.ts`) sends OrderPricing V6 (`/json/orderPricingV6`,
+within 30 s) once: B026 and B115 are `refused`; every other code, a lost answer or one it cannot read `unknown`; on
+code 0 the hold end is the earliest `lastTktTime` of the answer's flights (none `unknown`, at or before the time asked
+`refused`) and the amount is read by OBE-165's rule, exactly (another currency `unknown`, above the expected debit
+`higher_amount`). Only after a payable OrderPricing it sends WalletBalance (`/json/walletBalance`, within 15 s, a read
+that the client's table gains) once per completion: B207 and every other code `unknown`; exactly one main wallet, else
+`unknown`; a status other than VALID (compared without case) or an `availableBalance` below the expected debit
+`balance_short`; another currency `unknown`; else `payable`, with what OrderPricing priced. A query without the
+expected debit or the time asked sends nothing and is `unknown`. On `payable` the record step's transaction also
+writes the order pricing on the booking's order row (`SupplierOrdersRepository.recordOrderPricing`: `order_priced_at`,
+the time asked, `order_priced_amount`, `currency`, `hold_ends_at` and `expected_debit_amount`), and the capture
+follows. `refused`, `higher_amount` and `balance_short` release the order, for every source, through the engine's
+Cancel or release with the created order's number: for PKFare one CancelOrder
+(`repo:ota/backend/src/supply/adapters/pkfare/cancel-order-call.ts`, `/json/cancel`, within 30 s: 0 and B041
+`cancelled`, B010 and B037 `order_not_found`, B009 and B042 `refused`, the rest `unknown`). A release answered
+`cancelled` or `order_not_found` voids the card hold (never an airline-card payment's), fails the booking with
+`SUPPLIER_REJECTED` and answers `502 SUPPLIER_ERROR` in neutral words, with no staff alert of its own
 (`bookings.order_released`); any other answer of the release, or a throw, takes the path of `unknown`
 (`bookings.order_release_failed`). The declaration does not change: bookings.cancel and the console's cancellation
 still ask staff and never send CancelOrder. The wallet balance is never stored, logged or returned: WalletBalance's
-call-log row keeps an empty request and PKFare's code only. With no wallet set on the [[pkfare-fake]]
-(`pnpm stub:pkfare`, the e2e stack) WalletBalance answers PKFare's recorded B207, so the booking stays `pending` as
-before; only a test sets a wallet (`setWallet`, which `@velexis/testing/pkfare` now passes through), so the wallet
-check is tested against X-076's [[documented-answer]], not a recording, by the owner's word of 2026-12-30. Until
-OBE-172 the PKFare adapter has no Request ticketing, so a `payable` PKFare completion is captured and confirmed and
-its ticketing request fails (`ticketing_status` `failed`, no Ticketing sent): captured money without a ticket, on the
-fake only, since PKFare stays off in every deployed environment. Tests:
+call-log row keeps an empty request and PKFare's code only. With no wallet set on the [[pkfare-fake]] (`pnpm stub:pkfare`,
+the e2e stack) WalletBalance answers PKFare's recorded B207, so the booking stays `pending` as before; only a test
+sets a wallet (`setWallet`, which `@velexis/testing/pkfare` now passes through), so the wallet check is tested against
+X-076's [[documented-answer]], not a recording, by the owner's word of 2026-12-30. Until OBE-172 the PKFare adapter
+has no Request ticketing, so a `payable` PKFare completion is captured and confirmed and its ticketing request fails
+(`ticketing_status` `failed`, no Ticketing sent): captured money without a ticket, on the fake only, since PKFare
+stays off in every deployed environment. Tests:
 `repo:ota/backend/test/integration/supply/pkfare-capture-needs-payable-order.int.test.ts` (8: payable at and below the
 expected debit, `higher_amount`, `balance_short`, `refused`, `unknown` by B207 and by a dropped WalletBalance, and a
 scan that finds no balance in any answer, log line or row), `check-payable-call.test.ts` (42),
 `cancel-order-call.test.ts` (16), the orchestrator's release cases and the repository's read of the debit; changed by
 design, OBE-142's three refusals in `booking-orchestrator.service.test.ts` and `check-payable.int.test.ts` now expect
-the release (there the Amadeus order's DELETE, and a same-key replay that answers `402 PAYMENT_REQUIRED`), and
-OBE-169's two files' fake clock starts at the system time, with OrderPricing and WalletBalance in their exact lists.
-Proposed (lead), made after the owner's word of 2026-12-30 and named in the wave's report, where the owner may change
-it, and not accepted, since the word accepts no proposal: the go note's rulings as built beyond what the option text
-of "Add all three files (Recommended)" names (the members' names and types, `expectedDebitOf`), the two code tables,
-the hold checked in the adapter, WalletBalance read only after a payable OrderPricing, B207 `unknown`, a status other
-than VALID `balance_short` (so "valid " with a trailing space releases the order), the public errors, the release for
-every source with no alert of its own, the stored values in the record step's transaction, the `402` of a same-key
-replay after a release, and the names. Open, named in the wave's report: PKF-060 and PKF-017, assumed on the money
-path, block going live, and PKF-061, PKF-044, PKF-111, PKF-053, Q17, Q24, Q25, Q51 and Q53 are in the owner's recheck
-before production, with the one main wallet (PKFare's page does not say whether an account has more) and the
+the release (in the integration test the Amadeus order's DELETE, and a same-key replay that answers `402 PAYMENT_REQUIRED`),
+and OBE-169's two files' fake clock starts at the system time, with OrderPricing and WalletBalance in their exact
+lists. Proposed (lead), made after the owner's word of 2026-12-30 and named in the wave's report, where the owner may
+change it, and not accepted, since the word accepts no proposal: the go note's rulings as built beyond what the option
+text of "Add all three files (Recommended)" names (the members' names and types, `expectedDebitOf`), the two code
+tables, the hold checked in the adapter, WalletBalance read only after a payable OrderPricing, B207 `unknown`, a
+status other than VALID `balance_short` (so "valid " with a trailing space releases the order), the public errors, the
+release for every source with no alert of its own, the stored values in the record step's transaction, the `402` of a
+same-key replay after a release, and the names. Open, named in the wave's report: PKF-060 and PKF-017, assumed on the
+money path, block going live, and PKF-061, PKF-044, PKF-111, PKF-053, Q17, Q24, Q25, Q51 and Q53 are in the owner's
+recheck before production, with the one main wallet (PKFare's page does not say whether an account has more) and the
 OrderPricing codes that no facts row states; `order_priced_amount` and `expected_debit_amount` are `numeric(12,2)`, so
 an OrderPricing amount with more than two decimals would be rounded when stored while Check payable compares it
-exactly; a balance past 15 significant digits; no test asserts the release's `payment.voided` event or its offices;
-OBE-169's AC1 test title still ends "until OBE-170"; and the state until OBE-172.
+exactly; the precision of a balance past 15 significant digits; no test asserts the release's `payment.voided` event
+or its offices; OBE-169's AC1 test title still ends "until OBE-170"; and the state until OBE-172.
 
 The booking orchestration in five steps — claim, call, record, money, issue
 (`repo:ota/backend/src/bookings/booking-orchestrator.service.ts`):
